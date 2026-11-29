@@ -14,7 +14,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"time"
 )
 
@@ -419,16 +418,16 @@ func billSchedulePeriod(run *runner.Run, template expenseTemplate, unixDay int16
 	amount int32, document financeTypes.PurchaseDocument) (financeTypes.Expense, error) {
 
 	scheduleID := run.ExpenseScheduleByKey[template.key]
-	request := run.MakeRequest("GET.expense-schedule-periods",
-		map[string]string{"scheduleID": strconv.Itoa(int(scheduleID))}, "")
-	// The periods come back as the schedule's single cache group (nothing cached here, so it is whole).
-	periodGroups := []db.RecordGroup[financeTypes.Expense]{}
-	if err := runner.DecodeResponse(run.Send(request, financeModule.GetExpenseSchedulePeriods), &periodGroups); err != nil {
+	request := run.MakeRequest("POST.expense-schedule-periods", nil, fmt.Sprintf(`{"ScheduleID":%d}`, scheduleID))
+	if err := runner.DecodeResponse(run.Send(request, financeModule.PostExpenseSchedulePeriods), &map[string]any{}); err != nil {
 		return financeTypes.Expense{}, err
 	}
+	// The browser reads the periods from its GET.expenses?origin=1 delta; the seed reads them directly.
 	periods := []financeTypes.Expense{}
-	for _, periodGroup := range periodGroups {
-		periods = append(periods, periodGroup.Records...)
+	periodQuery := db.Query(&periods)
+	periodQuery.Select().CompanyID.Equals(run.UserToken.CompanyID).ExpenseScheduledID.Equals(scheduleID)
+	if err := periodQuery.Exec(); err != nil {
+		return financeTypes.Expense{}, err
 	}
 	for _, period := range periods {
 		if period.PeriodDate != unixDay {

@@ -242,7 +242,8 @@ var InvokeBatchTool = Tool{
 							"Args": map[string]any{
 								"type":        "array",
 								"description": "Arguments to pass to the method, in order.",
-								"items":       map[string]any{},
+								// No `items`: any value is accepted. An empty `items: {}` reaches the upstream
+								// as `items: true` after Eino's schema round-trip, which llama-server rejects.
 							},
 						},
 						"required":             []string{"ID", "Method"},

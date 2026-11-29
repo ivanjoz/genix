@@ -1,9 +1,10 @@
 import type { FrameFileRows } from '@genix/ui/cache'
 import { GET, GETFrameFiles, GetHandler } from '#libs/ui-runtime.svelte.ts'
 
-// Mirrors backend/finance/types/cash_flow.go and cash_flow_entry.go: the cash flow forecast's Known
-// and Scheduled layers (GET.cash-flow-commitments, computed on every read) and its planned entries
-// (cash_flow_entry, delta-synced). Also the history frames the Forecast layer learns from.
+// The cash flow forecast's data: the commitment and warning shapes the page computes
+// (cash-flow-commitments.ts, cash-flow-documents.ts), the delta tables it computes them from (planned
+// entries, scheduled expenses and tax payments, the stored payroll projection, manual cash movements)
+// and the history frames the Forecast layer learns from. The backend only serves tables.
 
 export interface ICashFlowCommitment {
   /** CashFlowStream* (cash-flow.ts). */
@@ -18,9 +19,10 @@ export interface ICashFlowCommitment {
   Date: number
   /** The record's own due date, 0 when it has none. */
   DueDate: number
-  /** Browser only, on the open documents of the cash-documents frame: their document day and Kind. */
+  /** Browser only, on the open documents of the cash-documents frame: their document day, Kind and Purpose. */
   DocumentDate?: number
   Kind?: number
+  Purpose?: number
   /** Signed cents of CurrencyType: + in, − out. */
   Amount: number
   CurrencyType: number
@@ -54,17 +56,58 @@ export interface ICashFlowTaxOutlook {
   Periods: ICashFlowTaxPeriod[] | null
 }
 
-/** Open payables dated before the frame window, cents per currency. */
-export interface ICashFlowOldPayables {
+/** Open payables of one Kind and Purpose dated before the frame window, cents per currency. */
+export interface ICashFlowOldPayable {
+  Kind: number
+  Purpose: number
   Local: number
   Dollars: number
 }
 
-export interface ICashFlowCommitmentsResponse {
-  Commitments: ICashFlowCommitment[] | null
-  Warnings: ICashFlowServerWarning[] | null
-  TaxOutlook: ICashFlowTaxOutlook
-  OldPayables: ICashFlowOldPayables
+/** The columns of an expense the commitments read (backend finance/types/expenses.go). */
+export interface ICashFlowExpense {
+  ID: number
+  ExpenseScheduledID: number
+  /** UnixDay of the schedule period it pays. */
+  PeriodDate: number
+  /** YYMM of its Date: a tax payment pays the period before it. */
+  Period: number
+  Type: number
+  AccountCode: number
+  Amount: number
+  CurrencyType: number
+  /** × 1000. */
+  ExchangeRate: number
+  ss: number
+  upd: number
+}
+
+/** Mirrors backend finance/types/payroll_cash_projection.go: one row per period and flow, or a warning. */
+export interface IPayrollCashProjection {
+  ID: number
+  Period: number
+  /** PAYROLL_CASH_KIND_* (cash-flow-commitments.ts). */
+  Kind: number
+  /** The payable account of a contribution, the employee of a contract-missing warning. */
+  SourceID: number
+  /** Positive cents in soles. */
+  Amount: number
+  Layer: number
+  /** The closed run's pay date, 0 when it set none. */
+  PayDate: number
+  Label: string
+  ss: number
+  upd: number
+}
+
+/** The columns of a manual cash movement the warnings read (GET.cash-banks-movements-manual). */
+export interface IManualCashMovement {
+  ID: number
+  CashBankID: number
+  Date: number
+  Type: number
+  Amount: number
+  CounterAccountCode: number
 }
 
 /** One open document behind a cash flow cell (GET.cash-documents-day). */
@@ -95,13 +138,9 @@ export interface ICashFlowEntry {
   upd: number
 }
 
-/** Not delta-cached: one computed answer, read when the page opens. */
-export const getCashFlowCommitments = (horizonDays: number): Promise<ICashFlowCommitmentsResponse> =>
-  GET({ route: `cash-flow-commitments?horizon=${horizonDays}` })
-
-/** The open documents of one Kind dated on the given days; without a site, every site's. */
-export const getCashDocumentsDay = (kind: number, dates: number[], siteID?: number): Promise<ICashDocumentDetail[] | null> =>
-  GET({ route: `cash-documents-day?kind=${kind}&dates=${dates.join(',')}${siteID === undefined ? '' : `&site=${siteID}`}` })
+/** The open documents of one Kind and Purpose dated on the given days; without a site, every site's. */
+export const getCashDocumentsDay = (kind: number, purpose: number, dates: number[], siteID?: number): Promise<ICashDocumentDetail[] | null> =>
+  GET({ route: `cash-documents-day?kind=${kind}&purpose=${purpose}&dates=${dates.join(',')}${siteID === undefined ? '' : `&site=${siteID}`}` })
 
 // sale-client-debt files are keyed by ClientID >> 12 (backend SaleClientDebtBucketBits): every bucket.
 const CLIENT_DEBT_LAST_BUCKET = 2147483647 >> 12
@@ -125,6 +164,55 @@ export class CashFlowEntriesService extends GetHandler<ICashFlowEntry> {
     this.records = []
     this.recordsMap = new Map()
     this.addSavedRecords(...(result || []))
+  }
+}
+
+/**
+ * The expenses of the recurring bills and the tax payments (`expenses?origin=1,2`), their whole
+ * history: which schedule periods already have their expense, and what each tax period already paid.
+ */
+export class CashFlowExpensesService extends GetHandler {
+  route = 'expenses?origin=1,2'
+  useCache = { min: 5, ver: 1 }
+
+  scheduledExpenses = $state.raw<ICashFlowExpense[]>([])
+  taxPayments = $state.raw<ICashFlowExpense[]>([])
+
+  handler(result: { Scheduled?: ICashFlowExpense[], TaxPayments?: ICashFlowExpense[] }): void {
+    this.scheduledExpenses = (result?.Scheduled || []).filter((expense) => expense.ss > 0)
+    this.taxPayments = (result?.TaxPayments || []).filter((expense) => expense.ss > 0)
+  }
+}
+
+/** The payroll's cash, month by month, as the backend stores it (`hr-payroll-cash-projection`). */
+export class PayrollCashProjectionService extends GetHandler<IPayrollCashProjection> {
+  route = 'hr-payroll-cash-projection'
+  useCache = { min: 5, ver: 1 }
+
+  rows = $state.raw<IPayrollCashProjection[]>([])
+
+  handler(result: IPayrollCashProjection[]): void {
+    this.rows = (result || []).filter((row) => row.ss > 0)
+  }
+}
+
+/**
+ * The unspecified movements and the collections of the given months (`cash-banks-movements-manual`),
+ * one delta per month: the periods move with the date, so a month that drops out is not read again.
+ */
+export class ManualCashMovementsService extends GetHandler {
+  route = 'cash-banks-movements-manual'
+  useCache = { min: 5, ver: 1 }
+
+  movements = $state.raw<IManualCashMovement[]>([])
+
+  constructor(periods: number[]) {
+    super()
+    this.route += `?periods=${periods.join(',')}`
+  }
+
+  handler(result: Record<string, IManualCashMovement[] | undefined>): void {
+    this.movements = Object.values(result || {}).flatMap((movements) => movements || [])
   }
 }
 

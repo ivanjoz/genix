@@ -3,7 +3,7 @@ import type { FrameFileRows } from '@genix/ui/cache'
 import type { SiteProductStockSeries } from '#core/stock-closing.ts'
 import {
 	DEFAULT_FORECAST_PARAMS, buildForecastSeries, projectionWeeksInMoney, unitPriceInSoles, clipWindowToFirstSale, firstSaleDayOf, forecastRowsOf, forecastWarnings, forecastWindowOf, parseForecastParams,
-	forecastConfidence, rowsMergedByProduct, sliceSeriesDays, type IForecastRow, type IForecastRunResult,
+	forecastConfidence, rowsMergedByProduct, rowsPulledTowardPlan, sliceSeriesDays, type IForecastRow, type IForecastRunResult,
 } from './sales-forecast.ts'
 
 const SITE = 1
@@ -187,6 +187,31 @@ describe('rowsMergedByProduct', () => {
 		expect(productA.mase).toBeCloseTo(0.75)
 		// No sales on any site: accuracy stays undefined.
 		expect(merged[1].wape).toBeNaN()
+	})
+})
+
+describe('rowsPulledTowardPlan', () => {
+	const PRODUCT_NEW = 30
+	const siteRow = (siteID: number, productID: number, forecast: number[], lastSales: number): IForecastRow => ({
+		key: `${siteID}_${productID}`, siteID, productID, categoryID: 5, model: 'HoltWinters', scenario: 'A',
+		forecast, projectionWeeks: [], lastSales, stockToday: 0, emptyShelfDays: 0, wape: 0.1, mase: 0.5, worseThanNaive: false,
+	})
+	const rows = [siteRow(1, PRODUCT_A, [10, 10], 30), siteRow(2, PRODUCT_A, [10, 10], 10), siteRow(1, PRODUCT_B, [5, 5], 0)]
+	const planned = new Map([[PRODUCT_A, [40, 40]], [PRODUCT_NEW, [8, 8]]])
+
+	it('bends the planned products only, and keeps the engine rows as they are at pull 0', () => {
+		expect(rowsPulledTowardPlan(rows, planned, 0, () => 0, () => 0)).toBe(rows)
+		const pulled = rowsPulledTowardPlan(rows, planned, 0.5, () => 7, () => 3)
+		expect(pulled[0].forecast[1]).toBeGreaterThan(10)
+		expect(pulled[0].forecast[1]).toBeCloseTo(pulled[1].forecast[1])
+		expect(pulled[0].projectionWeeks[0].total).toBeCloseTo(pulled[0].forecast[0] + pulled[0].forecast[1])
+		expect(pulled[2]).toBe(rows[2])
+	})
+
+	it('adds plan-only rows for a planned product that never sold, split by the sites sold units', () => {
+		const planOnly = rowsPulledTowardPlan(rows, planned, 0.5, () => 7, () => 3).filter((row) => row.productID === PRODUCT_NEW)
+		expect(planOnly.map((row) => [row.siteID, row.forecast])).toEqual([[1, [3, 3]], [2, [1, 1]]])
+		expect(planOnly[0]).toMatchObject({ model: 'Plan', scenario: '-', categoryID: 7, stockToday: 3, lastSales: 0 })
 	})
 })
 

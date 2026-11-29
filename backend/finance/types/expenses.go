@@ -156,6 +156,31 @@ type Expense struct {
 	// SiteID is the site the expense belongs to (0 = the whole company): what cash-documents sums by,
 	// since its ToFrames reads only the expense. An inventory expense takes its warehouse's site.
 	SiteID int16 `cb:"40"`
+	// Origin classifies the expense for the browser's delta syncs (ExpenseOrigin*): derived on every
+	// write by SelfParse from ExpenseScheduledID, Type and AccountCode, never taken from the client.
+	Origin int8 `cb:"41"`
+}
+
+// The origins of an expense: what GET.expenses?origin= syncs. The cash flow forecast reads the
+// scheduled periods (which ones exist, the last amounts) and the tax payments (what each tax
+// period already paid); everything else is a one-time expense.
+const (
+	ExpenseOriginOneTime    int8 = 0
+	ExpenseOriginScheduled  int8 = 1
+	ExpenseOriginTaxPayment int8 = 2
+)
+
+// SelfParse derives Origin. A partial update that writes AccountCode must write Origin too: the
+// ORM keeps a delta key the update leaves out at its stored value.
+func (e *Expense) SelfParse() {
+	switch {
+	case e.ExpenseScheduledID != 0:
+		e.Origin = ExpenseOriginScheduled
+	case e.Type != ExpenseTypeDepreciation && IsTaxPayableAccount(e.AccountCode):
+		e.Origin = ExpenseOriginTaxPayment
+	default:
+		e.Origin = ExpenseOriginOneTime
+	}
 }
 
 // AccountingDate is the day the expense is booked on: a depreciation row (no comprobante, no
@@ -238,6 +263,7 @@ type ExpenseTable struct {
 	SameDayCashBankID db.Col[*ExpenseTable, int32]
 	ProductionOrderID db.Col[*ExpenseTable, int32]
 	SiteID            db.Col[*ExpenseTable, int16]
+	Origin            db.Col[*ExpenseTable, int8]
 }
 
 func (e ExpenseTable) GetSchema() db.TableSchema {
@@ -253,10 +279,10 @@ func (e ExpenseTable) GetSchema() db.TableSchema {
 		FixedValues: []db.FixedValues{
 			{Col: e.Status, Min: 0, Max: 3},
 			{Col: e.Period, Min: 0, Max: 9912},
+			{Col: e.Origin, Min: 0, Max: 2},
 		},
 		Indexes: []db.Index{
-			// A schedule's periods (lazy generation + the period listing): one cache group per
-			// schedule, downloaded again only after one of its periods changes.
+			// A schedule's periods, read by POST.expense-schedule-periods to create the missing ones.
 			{Type: db.TypeCacheGroup, Keys: db.Cols(e.ExpenseScheduledID)},
 			// An asset's depreciation ledger: one cache group per asset.
 			{Type: db.TypeCacheGroup, Keys: db.Cols(e.AssetID)},
@@ -264,11 +290,13 @@ func (e ExpenseTable) GetSchema() db.TableSchema {
 			{Type: db.TypeDelta, Keys: db.Cols(e.Status)},
 			// One log per accounting period: GET.accounting-operations syncs a month through it.
 			{Type: db.TypeDelta, Keys: db.Cols(e.Period, e.Status)},
+			// One log per origin: GET.expenses?origin= syncs the scheduled periods and the tax payments.
+			{Type: db.TypeDelta, Keys: db.Cols(e.Origin, e.Status)},
 			// The Registro de Compras reads a period of documents, one indexed read per day.
 			{Type: db.TypeCacheGroup, Keys: db.Cols(e.DocIssueDate)},
 		},
 		DataFrames: []db.DataFrame{{
-			Shared: CashDocumentsFrame, Version: 1, ToFrames: db.ToFrames((*Expense).ToCashDocumentFrames),
+			Shared: CashDocumentsFrame, Version: 2, ToFrames: db.ToFrames((*Expense).ToCashDocumentFrames),
 			OwnedRows: OwnedCashDocumentKinds(CashDocumentKindExpenseOpen, CashDocumentKindExpenseSettled,
 				CashDocumentKindScheduledExpenseOpen, CashDocumentKindScheduledExpenseSettled),
 		}},
@@ -276,7 +304,7 @@ func (e ExpenseTable) GetSchema() db.TableSchema {
 }
 
 // ToCashDocumentFrames is what the expense adds to the cash-documents frame: cash spending only. A tax
-// payment (401x) is read by the backend apart, depreciation moves no cash, and a removed or posted
+// payment (401x, Origin 2) is synced apart through GET.expenses?origin=2, depreciation moves no cash, and a removed or posted
 // expense adds nothing. A schedule's period writes its own Kinds, which the forecast's history skips
 // (the schedule projects them). The open part is what its payments left.
 func (e *Expense) ToCashDocumentFrames(lines []CashDocumentFrame) []CashDocumentFrame {
@@ -290,10 +318,23 @@ func (e *Expense) ToCashDocumentFrames(lines []CashDocumentFrame) []CashDocument
 		openKind, settledKind = CashDocumentKindScheduledExpenseOpen, CashDocumentKindScheduledExpenseSettled
 	}
 	return AppendCashDocumentFrames(lines, CashDocument{
-		Date: e.Date, SiteID: e.SiteID, OpenKind: openKind, SettledKind: settledKind,
+		Date: e.Date, SiteID: e.SiteID, OpenKind: openKind, SettledKind: settledKind, Purpose: e.PurchasePurpose(),
 		DueDate: e.DueDate, DocumentDate: e.DocIssueDate, IsForeignCurrency: e.CurrencyType == CurrencyUSD,
 		Groups: PurchaseCashGroups(e.PurchaseDocument(), e.Amount), OpenAmount: e.Amount - e.PaidAmount,
 	})
+}
+
+// PurchasePurpose is what the expense buys: its category says merchandise outright; an inventory
+// expense bought a supply, whose account tells supplies, equipment or other; a simple expense
+// (rent, services) is other.
+func (e *Expense) PurchasePurpose() int8 {
+	if e.CategoryID == ExpenseCategoryMerchandise {
+		return PurchasePurposeMerchandise
+	}
+	if e.Type == ExpenseTypeInventory {
+		return PurchasePurposeOfAccount(e.AccountCode)
+	}
+	return PurchasePurposeOther
 }
 
 // IsTaxPayableAccount is true for the 401x accounts (tributos por pagar): a payment of IGV, renta or

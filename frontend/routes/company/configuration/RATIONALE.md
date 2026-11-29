@@ -172,7 +172,7 @@ three anyway and names the one that is missing, which says more than a glyph doe
 until the tab's existing Save is pressed. The panel says so in its subtitle.
 
 **Rationale** — One record, one save. A separate write would mean two save paths for one row and a
-half-saved tab whenever the second failed, and `POST company-parametros` writes the company whole —
+half-saved tab whenever the second failed, and `POST company-parameters` writes the company whole —
 so a series-only save would have to send every other field along regardless. The cost is that leaving
 the tab loses unsaved series with no warning, which is the same behaviour every other field on it
 already has.
@@ -207,7 +207,7 @@ than beside the textarea, because a field bottom-aligns in its grid cell by desi
 (`field-shell`'s `margin-top: auto`) and would otherwise drop to the textarea's baseline.
 
 **Rationale** — One access rather than a new id: the tab writes the same company record through
-`POST company-parametros`, so a separate id would claim a boundary the backend does not enforce,
+`POST company-parameters`, so a separate id would claim a boundary the backend does not enforce,
 and every profile holding `Configuración` would silently lose the Culqi form until regranted. One
 service instance rather than two because the endpoint writes the record **whole**: two instances
 would each hold their own copy and whichever tab saved last would revert the other tab's edits. The
@@ -312,7 +312,7 @@ boundary in the UI, while the backend still enforces each API separately.
 `core.SendEmail` — sign-up verification, the contact form — takes its credentials from
 `core.Env.SMTP_*`, loaded from the `[smtp]` section of `config.toml`. The panel had also never
 worked end to end: the Go struct field was named `Post` while the form bound `save="Port"`, so the
-port never even deserialized. Worse, the record is served by the standard `company-parametros`
+port never even deserialized. Worse, the record is served by the standard `company-parameters`
 delta-cache endpoint, so a saved SMTP password shipped in plaintext to any client allowed to read
 company parameters.
 

@@ -109,8 +109,8 @@ name = "Shipping Costs|Costos de Envio"
 icon = "icon-[fa--bolt]"
 
 [[pages]]
-route = "sales/sale_planning"
-name = "Sales Planning|Proyección Ventas"
+route = "sales/sales-plan"
+name = "Sales Plan|Plan de Ventas"
 icon = "icon-[fa--bar-chart]"
 
 [[pages]]

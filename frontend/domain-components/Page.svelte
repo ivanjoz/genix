@@ -105,17 +105,23 @@ import type { Snippet } from 'svelte';
   // The tabs are tracked: a page may change their names (a count in a tab).
   $effect(() => {
     const currentPageOptions = pageOptions
-    untrack(() => {
+    // ui.state is a deep $state: what it stores is a proxy of the array, so ownership is checked on that.
+    const storedPageOptions = untrack(() => {
       Env.useTopMinimalMenu = useTopMinimalMenu || false
       ui.state.useTopMinimalMenu = useTopMinimalMenu || false
       ui.state.pageOptions = currentPageOptions
+      return ui.state.pageOptions
     })
+    // A route without a Page (the home) would otherwise keep the last page's tabs. Cleared only
+    // while they are still ours: the next route's Page may have mounted first.
+    return () => { untrack(() => { if (ui.state.pageOptions === storedPageOptions) { ui.state.pageOptions = [] } }) }
   })
 
   // The title follows the page's view (a list, then one of its records), so it is tracked.
   $effect(() => {
     const pageTitle = title || ""
     untrack(() => { ui.state.pageTitle = pageTitle })
+    return () => { untrack(() => { if (ui.state.pageTitle === pageTitle) { ui.state.pageTitle = "" } }) }
   })
 
   $effect(() => {

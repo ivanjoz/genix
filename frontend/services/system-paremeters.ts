@@ -1,3 +1,5 @@
+// The POS settings editor's parameters. Other system_parameters IDs in use, edited elsewhere:
+//   3 = the sales plan's pull on the forecasts (core/sales-plan.ts SALES_PLAN_PULL_PARAMETER_ID).
 export const systemParameters = [
 	{
 		id: 1,

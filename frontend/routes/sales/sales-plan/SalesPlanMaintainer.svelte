@@ -16,19 +16,17 @@
   import { ProductsService, type IProduct } from '#services/production/products.svelte.ts'
   import {
     SalesPlanningService,
-    SeasonalityCurveService,
-    resolveCurve,
-    weekMonthGroups,
-    WEEKS_PER_YEAR,
     type ISalesPlanning,
     type ISeasonalityCurve,
-  } from './sale_planning.svelte'
+  } from '#services/sales/sales-plan.svelte.ts'
+  import { planWeekQuantities, resolveCurve, WEEKS_PER_YEAR } from '#core/sales-plan.ts'
+  import { weekMonthGroups } from './sales-plan.ts'
 
   const monthGroups = weekMonthGroups()
 
   const productos = new ProductsService(true)
-  const planning = new SalesPlanningService(true)
-  const curves = new SeasonalityCurveService(true)
+  // The plans and the seasonality curves come from one route (GET.sales-planning).
+  const salesPlanning = new SalesPlanningService(true)
 
   let view = $state(1)
   let productFilter = $state('')
@@ -48,21 +46,28 @@
 
   const planByProduct = $derived.by(() => {
     const map = new Map<number, ISalesPlanning>()
-    for (const plan of planning.records) map.set(plan.ProductID, plan)
+    for (const plan of salesPlanning.plans) map.set(plan.ProductID, plan)
     return map
   })
 
-  const curveNameByID = $derived.by(() => {
-    const map = new Map<number, string>()
-    for (const curve of curves.records) map.set(curve.ID, curve.Name)
-    return map
-  })
+  const curveByID = $derived(salesPlanning.curvesMap)
 
-  const curveByID = $derived.by(() => {
-    const map = new Map<number, ISeasonalityCurve>()
-    for (const curve of curves.records) map.set(curve.ID, curve)
-    return map
-  })
+  // A plan or a curve is written to its own POST route; the write brings back the delta of
+  // GET.sales-planning, which holds both tables. A failed write keeps the side layer open.
+  const saveSalesPlanningRecord = async (
+    writeRoute: 'sales-planning' | 'seasonality-curve', record: ISalesPlanning | ISeasonalityCurve,
+    loadingMessage = tr('Saving|Guardando') + '...',
+  ) => {
+    showLoading(loadingMessage)
+    try {
+      await salesPlanning.writeAndSync(writeRoute, [record])
+      ui.openSideLayer(0)
+    } catch (saveError) {
+      console.error('[sales-plan] save error', { writeRoute, recordID: record.ID, saveError })
+    } finally {
+      hideLoading()
+    }
+  }
 
   /* ---------- Product plan ---------- */
 
@@ -71,7 +76,7 @@
     const existing = planByProduct.get(product.ID)
     planForm = existing
       ? { ...existing }
-      : ({ ID: 0, ProductID: product.ID, BaseQuantity: 0, SeasonalityCurveID: 0, WeeklyQuantity: [], ss: 1 } as ISalesPlanning)
+      : ({ ID: 0, ProductID: product.ID, BaseQuantity: 0, SeasonalityCurveID: 0, WeeklyQuantity: [], ss: 1 } as unknown as ISalesPlanning)
 
     const byWeek = new Map<number, number>()
     for (const week of existing?.WeeklyQuantity || []) byWeek.set(week.Week, week.Quantity)
@@ -89,16 +94,15 @@
       .filter((w) => (w.value || 0) > 0)
       .map((w) => ({ Week: w.Week, Quantity: w.value as number }))
 
-    showLoading(tr('Saving|Guardando') + '...')
-    await planning.postAndSync([planForm])
-    hideLoading()
-    ui.openSideLayer(0)
+    // A new plan goes with a temporary (negative) ID, which the backend answers as TempID.
+    salesPlanning.setTempID(planForm)
+    await saveSalesPlanningRecord('sales-planning', planForm)
   }
 
   /* ---------- Seasonality curve ---------- */
 
   const newCurve = () => {
-    curveForm = { ID: 0, Name: '', Curve: [], ss: 1 } as ISeasonalityCurve
+    curveForm = { ID: 0, Name: '', Curve: [], ss: 1 } as unknown as ISeasonalityCurve
     curveWeeks = Array.from({ length: WEEKS_PER_YEAR }, (_, i) => ({ Week: i + 1 }))
     ui.openSideLayer(2)
   }
@@ -126,10 +130,8 @@
       return
     }
 
-    showLoading(tr('Saving|Guardando') + '...')
-    await curves.postAndSync([curveForm])
-    hideLoading()
-    ui.openSideLayer(0)
+    salesPlanning.setTempID(curveForm)
+    await saveSalesPlanningRecord('seasonality-curve', curveForm)
   }
 
   const deleteCurve = async () => {
@@ -138,10 +140,7 @@
       message: tr('Are you sure you want to delete|¿Está seguro que desea eliminar') + ` "${curveForm.Name}"?`,
     })
     if (!confirmed) { return }
-    showLoading(tr('Deleting|Eliminando') + '...')
-    await curves.postAndSync([{ ...curveForm, ss: 0 }])
-    hideLoading()
-    ui.openSideLayer(0)
+    await saveSalesPlanningRecord('seasonality-curve', { ...curveForm, ss: 0 }, tr('Deleting|Eliminando') + '...')
   }
 
   /* Resolved (forward-filled) preview of the curve being edited. */
@@ -179,11 +178,7 @@
   const buildProductChart = (plan?: ISalesPlanning): { values: number[]; labels: string[]; minValue: number; colors: string[] } | undefined => {
     if (!plan) return undefined
     const base = plan.BaseQuantity || 0
-    const curve = plan.SeasonalityCurveID ? curveByID.get(plan.SeasonalityCurveID) : undefined
-    const multipliers = resolveCurve(curve?.Curve || [])
-    const explicit = new Map<number, number>()
-    for (const week of plan.WeeklyQuantity || []) explicit.set(week.Week, week.Quantity)
-    const values = multipliers.map((m, i) => m * (explicit.get(i + 1) || base))
+    const values = planWeekQuantities(plan, curveByID.get(plan.SeasonalityCurveID))
     // Nothing to show if the product has no base quantity and no explicit weeks.
     if (!values.some((v) => v > 0)) return undefined
     const labels = values.map((v, i) =>
@@ -283,7 +278,7 @@
       width: '160px',
       getValue: (e) => {
         const curveID = planByProduct.get(e.ID)?.SeasonalityCurveID
-        return curveID ? curveNameByID.get(curveID) || '' : ''
+        return curveID ? curveByID.get(curveID)?.Name || '' : ''
       },
       mobile: { order: 4, css: 'col-span-12', labelLeft: 'Estac.:' },
     },
@@ -312,7 +307,7 @@
 
   const curveOptions = $derived([
     { ID: 0, Name: tr('None|Ninguna') },
-    ...curves.records.map((c) => ({ ID: c.ID, Name: c.Name })),
+    ...salesPlanning.curves.map((c) => ({ ID: c.ID, Name: c.Name })),
   ])
 </script>
 
@@ -382,7 +377,7 @@
   <Layer type="content">
     <VTable
       columns={curveColumns}
-      data={curves.records}
+      data={salesPlanning.curves}
       filterText={curveFilter}
       getFilterContent={(e) => e.Name}
       selected={curveForm?.ID}
@@ -395,7 +390,7 @@
           {@const chart = buildCurveChart(record.Curve)}
           <div class="h-38 w-full">
             <CellSimpleChart values={chart.values} labels={chart.labels} minValue={chart.minValue}
-              colorScale={seasonalityColorScale} labelGroup={2}
+              colorScale={seasonalityColorScale} labelGroup={4}
             />
           </div>
         {/if}

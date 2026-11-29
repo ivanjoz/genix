@@ -549,7 +549,7 @@ setting changes anything besides its own stored value.
 <!-- DOC-ID: rules -->
 ## Cross-capability business rules (Reglas generales)
 
-- This route, and the `sale-order`, `system-parameters`, and `company-parametros` calls it
+- This route, and the `sale-order` and `system-parameters` calls it
   makes, are gated by a dedicated **"Punto de Venta"** access entry in the access catalog — it
   is not open to every authenticated user the way some other pages are.
 - Status only ever advances: **Pagado** can only be added from Generado(1) or Entregado(3);

@@ -147,7 +147,7 @@ func classifyIn(transaction *db.Transaction, req *core.HandlerArgs, classificati
 			expenses[index].Updated, expenses[index].UpdatedBy = now, req.User.ID
 		}
 		q := db.TableOf[finance.Expense]()
-		if writeError := db.UpdateIn(transaction, &expenses, q.AccountCode, q.Updated, q.UpdatedBy); writeError != nil {
+		if writeError := db.UpdateIn(transaction, &expenses, q.AccountCode, q.Origin, q.Updated, q.UpdatedBy); writeError != nil {
 			return core.Err("Error al guardar los gastos:", writeError)
 		}
 		// An inventory expense's reception posts to the stock pair of its account.

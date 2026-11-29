@@ -249,11 +249,11 @@ Following `backend/docs/CREATE_API_HANDLERS.md`. Register in
 | `POST.expenses`                | `PostExpenses`         | Create/update one-time or per-period expenses. |
 | `GET.expenses-scheduled`       | `GetExpensesScheduled` | Delta-cache list of `ExpenseScheduled`. |
 | `POST.expenses-scheduled`      | `PostExpensesScheduled`| Create/update a schedule. Does **not** pre-generate periods. |
-| `GET.expense-schedule-periods` | `GetExpenseSchedulePeriods` | **Lazy generation:** given a `scheduleID`, materializes any missing `Expense` periods from `StartDate` up to today (deduped by `PeriodDate`), then returns the schedule's periods. Called when the user opens a schedule (§6). |
+| `POST.expense-schedule-periods` | `PostExpenseSchedulePeriods` | **Lazy generation:** given `{ScheduleID}`, materializes any missing `Expense` periods from `StartDate` up to today (deduped by `PeriodDate`) and answers `{ScheduleID}`. Called when the user opens a schedule (§6); the periods are then read from the `GET.expenses?origin=1` delta (`Scheduled`). |
 | `POST.expense-payment`         | `PostExpensePayment`   | Record a payment: writes a `CashBankMovement`, recomputes `Expense.PaidAmount`/status. |
 
 **Lazy period generation (Q2, resolved):** periods are not created on schedule save nor
-by a cron job. When the user opens a schedule, `GET.expense-schedule-periods` walks the
+by a cron job. When the user opens a schedule, `POST.expense-schedule-periods` walks the
 cadence from `StartDate` to today, creating one `Expense` per period that doesn't yet
 exist (matched on `ExpenseScheduledID` + `PeriodDate`). Already-existing periods (and
 their payment state) are untouched.
@@ -312,7 +312,8 @@ body to the two sub-views:
   picking the cadence (`C` → Weekly / Monthly / Every 2–4 months / Yearly) plus a day
   field; the two combine into the packed `Frequency` (`C*100 + DD`). A second Layer tab
   lists the generated `Expense` periods with their payment state — opening the schedule
-  triggers `GET.expense-schedule-periods` to lazily materialize missing periods.
+  triggers `POST.expense-schedule-periods` to lazily materialize missing periods, then reads
+  them from `ScheduledExpensePeriodsService` (`GET.expenses?origin=1`).
 - Reference page for the Page-tabs + side-Layer combination:
   `frontend/routes/negocio/sedes-almacenes/+page.svelte`.
 
@@ -330,7 +331,7 @@ TS interfaces `IExpense` / `IExpenseScheduled` mirror the Go structs.
 - **Q1 — Cadence UI.** A dropdown picks the cadence; cadence + day pack into a single
   3-digit `Frequency` (`CDD`) field (§2.1).
 - **Q2 — Period generation.** Lazy, on opening a schedule, via
-  `GET.expense-schedule-periods` (§5). No cron, no pre-generation on save.
+  `POST.expense-schedule-periods` (§5). No cron, no pre-generation on save.
 - **Q3 — Categories.** Static code-defined category list, `int8 CategoryID` (§2.0).
 - **Q5 — Currency.** Fixed per schedule, copied to each period. Values: PEN / USD
   (§2.0.1).

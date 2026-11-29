@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { FrameFileRows } from '@genix/ui/cache'
-import type { ICashFlowCommitment } from '#services/finance/cash-flow.svelte.ts'
-import type { ICashDocumentRow, ITaxPeriodBase, ITaxRules } from './cash-flow-documents.ts'
-import { CASH_FLOW_STREAM_FORECAST_COLLECTIONS, CASH_FLOW_STREAM_FORECAST_OUTFLOWS } from './cash-flow.ts'
+import {
+  PURPOSE_EQUIPMENT, PURPOSE_MERCHANDISE, PURPOSE_OTHER, PURPOSE_SUPPLIES, type ICashDocumentRow, type ITaxPeriodBase, type ITaxRules,
+} from './cash-flow-documents.ts'
+import {
+  CASH_FLOW_STREAM_FORECAST_COLLECTIONS, CASH_FLOW_STREAM_FORECAST_MERCHANDISE, CASH_FLOW_STREAM_FORECAST_OTHER,
+} from './cash-flow.ts'
 import {
   buildCashFlowSeries, buildDelayCurves, changeCheckSpan, DELAY_CURVE_MIN_ENTRIES, ENGINE_STATE_VERSION, forecastFlows,
-  forecastTaxes, forecastWarnings, hashSeriesDays, planEngineRun, shiftOverdueReceivables, type IDelayCurves,
+  forecastTaxes, forecastWarnings, hashSeriesDays, planEngineRun, pullSalesForecastTowardPlan, recentProductSalesOf, type IDelayCurves,
 } from './cash-flow-forecast.ts'
+import { planPullWeight } from '#core/sales-plan.ts'
 
 // UnixDay 20026 is 2024-10-30.
 const TODAY = 20026
@@ -15,24 +19,30 @@ const frameFile = (keys: number[], rows: number[][], sums: number[][]) => ({ key
 
 describe('buildCashFlowSeries', () => {
   const window = { startDay: TODAY - 3, lastDay: TODAY - 1 }
-  const row = (date: number, siteID: number, kind: number, taxGroup: number, amount: number, documentOffset = 0): ICashDocumentRow =>
-    ({ date, siteID, kind, taxGroup, documentOffset, dueOffset: 0, amount })
-  it('sums sales per site and spending per site and kind, in soles', () => {
+  const row = (date: number, siteID: number, kind: number, purpose: number, taxGroup: number, amount: number, documentOffset = 0): ICashDocumentRow =>
+    ({ date, siteID, kind, purpose, taxGroup, documentOffset, dueOffset: 0, amount })
+  it('sums sales per site and other spending and assets per site, in soles; merchandise and supplies give restock ratios', () => {
     const rows = [
-      row(TODAY - 3, 1, 1, 1, 1000), row(TODAY - 3, 1, 2, 1, 500), row(TODAY - 1, 2, 2, 1, 2000),
-      row(TODAY - 2, 1, 10, 1, 11800), row(TODAY - 2, 1, 21, 4, 5000),
+      row(TODAY - 3, 1, 1, 0, 1, 1000), row(TODAY - 3, 1, 2, 0, 1, 500), row(TODAY - 1, 2, 2, 0, 1, 2000),
+      row(TODAY - 2, 1, 10, PURPOSE_OTHER, 1, 11800), row(TODAY - 2, 1, 21, PURPOSE_MERCHANDISE, 4, 5000),
       // A schedule's period is projected by the schedules, not learned.
-      row(TODAY - 2, 1, 12, 1, 99900),
+      row(TODAY - 2, 1, 12, PURPOSE_OTHER, 1, 99900),
       // 10 dollars at 3.5.
-      row(TODAY - 2, 1, 20, 4, 1000, 128),
+      row(TODAY - 2, 1, 20, PURPOSE_MERCHANDISE, 4, 1000, 128),
+      row(TODAY - 1, 2, 20, PURPOSE_SUPPLIES, 4, 700),
+      row(TODAY - 1, 1, 31, 0, 4, 400), row(TODAY - 1, 1, 20, PURPOSE_EQUIPMENT, 4, 100),
     ]
     const build = buildCashFlowSeries(rows, window, () => 3500)
-    expect(build.series.map((series) => series.key)).toEqual(['1_0', '1_1010', '1_1020', '2_0'])
+    expect(build.series.map((series) => series.key)).toEqual(['1_0', '1_1003', '1_1030', '2_0'])
     expect(Array.from(build.series[0].values)).toEqual([15, 0, 0])
-    expect(Array.from(build.series[2].values)).toEqual([0, 85, 0])
+    expect(Array.from(build.series[1].values)).toEqual([0, 118, 0])
+    expect(Array.from(build.series[2].values)).toEqual([0, 0, 5])
     expect(build.firstSaleDay).toBe(TODAY - 3)
     expect(build.firstSaleDayBySite.get(2)).toBe(TODAY - 1)
-    expect(build.purchaseTaxRatio).toBeCloseTo(1800 / (11800 + 5000 + 3500))
+    expect(build.purchaseTaxRatio).toBeCloseTo(1800 / (11800 + 5000 + 3500 + 700 + 400 + 100))
+    // Against all 3 500 cents sold: site 1 bought 8 500 of merchandise, site 2 700 of supplies.
+    expect(build.restockRatios.map((ratio) => [ratio.siteID, ratio.purpose, Number(ratio.ratio.toFixed(4))]))
+      .toEqual([[1, PURPOSE_MERCHANDISE, 2.4286], [2, PURPOSE_SUPPLIES, 0.2]])
   })
 })
 
@@ -80,33 +90,24 @@ describe('delay curves', () => {
     expect(curves.curveOf('collection', 2).source).toBe('company')
     expect(curves.curveOf('payment', 1)).toEqual({ shares: [1], source: 'none' })
   })
-
-  it('moves an overdue receivable to the median of the curve past its age', () => {
-    const lateCurves: IDelayCurves = { curveOf: () => ({ shares: [0.4, 0, 0, 0, 0, 0.2, 0, 0, 0.4], source: 'site' }) }
-    const overdue: ICashFlowCommitment = {
-      Stream: 1, Layer: 1, SiteID: 1, SourceID: 9, Label: 'Venta 9', Date: TODAY, DueDate: TODAY - 1, DocumentDate: TODAY - 3,
-      Amount: 500, CurrencyType: 1,
-    }
-    // Age 3: of what is left (0.2 at 5, 0.4 at 8), the median falls on day 8.
-    expect(shiftOverdueReceivables([overdue], lateCurves, TODAY)[0].Date).toBe(TODAY - 3 + 8)
-    // Past the end of the curve: it stays today.
-    expect(shiftOverdueReceivables([{ ...overdue, DocumentDate: TODAY - 20 }], lateCurves, TODAY)[0].Date).toBe(TODAY)
-  })
 })
 
 describe('forecastFlows', () => {
   const curves: IDelayCurves = {
     curveOf: (direction) => direction === 'collection' ? { shares: [0.5, 0.5], source: 'site' } : { shares: [1], source: 'site' },
   }
-  it('spreads tomorrow\'s forecast documents by the curve, never today\'s', () => {
+  it('spreads tomorrow\'s forecast documents by the curve, never today\'s, and restocks with the sales', () => {
     const flows = forecastFlows({ siteIDs: [1, 1], productIDs: [0, 1003], firstDay: TODAY, horizon: 3, values: [9, 10, 20, 7, 0, 5] },
-      curves, TODAY, TODAY + 2)
-    const collections = flows.commitments.filter((commitment) => commitment.Stream === CASH_FLOW_STREAM_FORECAST_COLLECTIONS)
+      curves, TODAY, TODAY + 2, [{ siteID: 2, purpose: PURPOSE_MERCHANDISE, ratio: 0.5 }])
+    const amountsOf = (stream: number) => flows.commitments.filter((commitment) => commitment.Stream === stream)
+      .map((commitment) => [commitment.SiteID, commitment.Date - TODAY, commitment.Amount])
     // Day 1: 1000 cents → 500 on day 1 and 500 on day 2. Day 2: 2000 → 1000 on day 2 (day 3 is past the end).
-    expect(collections.map((commitment) => [commitment.Date - TODAY, commitment.Amount])).toEqual([[1, 500], [2, 1500]])
-    const outflows = flows.commitments.filter((commitment) => commitment.Stream === CASH_FLOW_STREAM_FORECAST_OUTFLOWS)
-    expect(outflows.map((commitment) => [commitment.Date - TODAY, commitment.Amount])).toEqual([[2, -500]])
+    expect(amountsOf(CASH_FLOW_STREAM_FORECAST_COLLECTIONS)).toEqual([[1, 1, 500], [1, 2, 1500]])
+    expect(amountsOf(CASH_FLOW_STREAM_FORECAST_OTHER)).toEqual([[1, 2, -500]])
+    // Half of each day's forecast sales, bought by site 2 and paid the same day.
+    expect(amountsOf(CASH_FLOW_STREAM_FORECAST_MERCHANDISE)).toEqual([[2, 1, -500], [2, 2, -1000]])
     expect(flows.salesByDay.get(TODAY + 1)).toBe(1000)
+    expect(flows.spendingByDay.get(TODAY + 2)).toBe(1500)
   })
 })
 
@@ -151,5 +152,49 @@ describe('forecastWarnings', () => {
       ['history-short', ['Sede 2 · 30 d']],
       ['delay-curve-missing', ['Sede 2 · cobros']],
     ])
+  })
+})
+
+describe('recentProductSalesOf', () => {
+  it('gives soles per day per site, the average sold price and the sites shares', () => {
+    // sale-summary: Keys [Date, SiteID], Rows [ProductID], Sums [AmountPEN cents, Debt, SoldQuantity × 1e6, Pending].
+    const files = [
+      frameFile([TODAY - 2, 1], [[10, 20]], [[2000, 1000], [0, 0], [4e6, 1e6], [0, 0]]),
+      frameFile([TODAY - 1, 2], [[10]], [[1000], [0], [1e6], [0]]),
+    ]
+    const recent = recentProductSalesOf(files, 2)
+    expect(recent.dailySolesBySiteOfProduct.get(10)).toEqual(new Map([[1, 10], [2, 5]]))
+    expect(recent.unitPriceOfProduct.get(10)).toBeCloseTo(6)
+    expect(recent.companySiteShares).toEqual(new Map([[1, 0.75], [2, 0.25]]))
+  })
+})
+
+describe('pullSalesForecastTowardPlan', () => {
+  const forecast = { siteIDs: [1, 1], productIDs: [0, 1003], firstDay: TODAY, horizon: 2, values: [100, 100, 50, 50] }
+  const recent = {
+    dailySolesBySiteOfProduct: new Map([[10, new Map([[1, 20]])]]),
+    unitPriceOfProduct: new Map([[10, 2]]),
+    companySiteShares: new Map([[1, 0.5], [2, 0.5]]),
+  }
+
+  it('adds the planned product pull to its site sales series only', () => {
+    // Plan 30 units/day × S/ 2 = S/ 60 against S/ 20 recent: the site's sales rise by w × 40.
+    const pulled = pullSalesForecastTowardPlan(forecast, new Map([[10, [30, 30]]]), recent, () => undefined, 1)
+    expect(pulled.values[0]).toBeCloseTo(100 + planPullWeight(1, 1) * 40)
+    expect(pulled.values[1]).toBeCloseTo(100 + planPullWeight(1, 2) * 40)
+    expect(pulled.values.slice(2, 4)).toEqual([50, 50])
+  })
+
+  it('prices a product that never sold at its list price and gives a site without sales series one', () => {
+    const pulled = pullSalesForecastTowardPlan(forecast, new Map([[99, [10, 10]]]), recent, () => 4, 0.25)
+    // 0.25 × 10 units × S/ 4 = S/ 10 a day, half per site.
+    expect(pulled.values.slice(0, 2)).toEqual([105, 105])
+    expect(pulled.siteIDs).toEqual([1, 1, 2])
+    expect(pulled.productIDs).toEqual([0, 1003, 0])
+    expect(pulled.values.slice(4, 6)).toEqual([5, 5])
+  })
+
+  it('leaves the forecast untouched at pull 0', () => {
+    expect(pullSalesForecastTowardPlan(forecast, new Map([[10, [30, 30]]]), recent, () => undefined, 0)).toBe(forecast)
   })
 })

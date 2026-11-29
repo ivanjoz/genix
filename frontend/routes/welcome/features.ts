@@ -89,7 +89,7 @@ export const featureSections: IFeatureSection[] = [
       'Stock deducted by lot and serial|Descuento de stock por lote y serie',
       'Detailed sales report with quick search|Reporte de ventas detallado con búsqueda rápida',
       'Sales charts and daily summary|Gráficos de ventas y resumen diario',
-      'Sales forecast with seasonality|Proyección de ventas con estacionalidad',
+      'Sales plan with seasonality curves|Plan de ventas con curvas de estacionalidad',
       'Shipping costs per district|Costos de envío por distrito',
     ],
     pending: [

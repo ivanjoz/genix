@@ -38,7 +38,7 @@ export async function postInvoiceSeries(series: IInvoiceSeries): Promise<IInvoic
   const response = await POST({
     data: series,
     route: "invoice-series",
-    refreshRoutes: ["company-parametros"],
+    refreshRoutes: ["company-parameters", "company-global-info"],
   })
   return (response?.InvoiceSeries || []) as IInvoiceSeries[]
 }

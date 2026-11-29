@@ -1,14 +1,15 @@
 <script lang="ts">
 import { hideLoading, showLoading } from '@genix/ui/notify';
 import { systemParameters } from '#services/system-paremeters.ts';
-import { SystemParametersService, saveSystemParameters, type ISystemParameter } from '#services/services/system-parameters.svelte.ts';
+import { saveSystemParameters, type ISystemParameter } from '#services/services/system-parameters.svelte.ts';
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts';
 
     import SearchCard from '#components/cards/SearchCard.svelte';
     import Checkbox from '#components/form/Checkbox.svelte';
     import { untrack } from 'svelte';
     import CheckboxOptions from '#components/form/CheckboxOptions.svelte';
 
-	const service = new SystemParametersService();
+	companyGlobalInfo.fetch();
 
 	// We use an object where keys are ParameterID and values are the record data
 	// This allows us to use the saveOn={form[id]} pattern
@@ -16,11 +17,11 @@ import { SystemParametersService, saveSystemParameters, type ISystemParameter } 
 
 	// Initialize form when records are loaded or changed
 	$effect(() => {		
-		if(!service.isReady){ return }
+		if(!companyGlobalInfo.isReady){ return }
 		untrack(() => {
 			const newForm = { ...form };
 			for (const config of systemParameters) {
-				const record = service.recordsMap.get(config.id);
+				const record = companyGlobalInfo.systemParametersMap.get(config.id);
 				if (record) {
 					newForm[config.id] = { ...record };
 				} else if (!newForm[config.id]) {

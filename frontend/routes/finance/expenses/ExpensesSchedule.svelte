@@ -13,6 +13,7 @@ import { formatN, formatTime } from '#libs/helpers.ts'
 import { useUI } from '@genix/ui'
 import {
   ExpensesScheduledService,
+  ScheduledExpensePeriodsService,
   postExpenseScheduled,
   getSchedulePeriods,
   expenseCategories,
@@ -31,6 +32,8 @@ import { PCGE_KIND_EXPENSE } from '#core/pcge.ts'
 import { WarehousesService } from '../../business/branches-warehouses/branches-warehouses.svelte'
 
 const schedules = new ExpensesScheduledService(true)
+// Read (after creating the missing ones) when a schedule is opened.
+const scheduledPeriods = new ScheduledExpensePeriodsService()
 // The sites a schedule can be booked under.
 const warehouses = new WarehousesService()
 const ui = useUI()
@@ -72,7 +75,7 @@ const openSchedule = async (schedule: IExpenseScheduled) => {
   ui.openSideLayer(1)
   // Lazily materialize and load this schedule's periods (see EXPENSES.md §5).
   try {
-    periods = await getSchedulePeriods(schedule.ID)
+    periods = await getSchedulePeriods(scheduledPeriods, schedule.ID)
   } catch { /* error already surfaced by the service */ }
 }
 

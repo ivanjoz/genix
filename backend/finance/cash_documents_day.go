@@ -11,16 +11,17 @@ import (
 	"slices"
 )
 
-// GET.cash-documents-day?kind=&dates=&site= : the open documents behind one cell of the cash flow
-// (plan/CASH_DOCUMENTS_FRAME_PLAN.md §7). The frame holds amounts, not documents: the browser sends
-// the open Kind and the document dates of the frame rows that fed the cell, and dates each document
+// GET.cash-documents-day?kind=&purpose=&dates=&site= : the open documents behind one cell of the cash
+// flow (plan/CASH_DOCUMENTS_FRAME_PLAN.md §7). The frame holds amounts, not documents: the browser
+// sends the open Kind, the Purpose (0 on sales and assets) and the document dates of the frame rows that fed the cell, and dates each document
 // it gets back with the same rule it dated those rows. site is left out to take every site.
 
 // cashDocumentsDayMaxDates bounds the document dates of one drill-down: the frame window the browser reads.
 const cashDocumentsDayMaxDates = 400
 
 func GetCashDocumentsDay(req *core.HandlerArgs) core.HandlerResponse {
-	selection := types.CashDocumentSelection{Kind: int8(req.GetQueryInt("kind")), Dates: map[int16]bool{}}
+	selection := types.CashDocumentSelection{Kind: int8(req.GetQueryInt("kind")), Purpose: int8(req.GetQueryInt("purpose")),
+		Dates: map[int16]bool{}}
 	for _, date := range req.GetQueryIntSlice("dates") {
 		selection.Dates[int16(date)] = true
 	}
@@ -76,7 +77,7 @@ func openExpenseDocuments(companyID int32, selection types.CashDocumentSelection
 	expenses := []types.Expense{}
 	query := db.Query(&expenses)
 	query.Select(query.ID, query.Name, query.Date, query.DueDate, query.SiteID, query.Type, query.Status, query.AccountCode,
-		query.ExpenseScheduledID, query.Amount, query.PaidAmount, query.CurrencyType).
+		query.CategoryID, query.ExpenseScheduledID, query.Amount, query.PaidAmount, query.CurrencyType).
 		CompanyID.Equals(companyID).Status.Equals(1) // 1 pending: a paid expense owes nothing
 	if err := query.Exec(); err != nil {
 		return nil, core.Err("Error al obtener los gastos pendientes:", err)
@@ -95,7 +96,7 @@ func openPurchaseOrderDocuments(companyID int32, selection types.CashDocumentSel
 	orders := []logistics.PurchaseOrder{}
 	query := db.Query(&orders)
 	query.Select(query.ID, query.Date, query.SiteID, query.Status, query.TotalAmount, query.DebtAmount, query.PaymentDate,
-		query.CurrencyType).CompanyID.Equals(companyID).
+		query.CurrencyType, query.Lines).CompanyID.Equals(companyID).
 		Status.In(logistics.PurchaseOrderStatusConfirmed, logistics.PurchaseOrderStatusFulfilled)
 	if err := query.Exec(); err != nil {
 		return nil, core.Err("Error al obtener las órdenes de compra por pagar:", err)

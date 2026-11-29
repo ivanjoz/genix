@@ -6,6 +6,7 @@ import (
 	"app/db"
 	finance "app/finance/types"
 	"fmt"
+	"slices"
 )
 
 const (
@@ -113,17 +114,37 @@ func (e *PurchaseOrder) StampSiteID(warehouseID int32) error {
 
 // ToCashDocumentFrames is what the order adds to the cash-documents frame once it is committed
 // (confirmed or fulfilled): its total by tax group from its comprobante, the open part its debt, due
-// on PaymentDate.
+// on PaymentDate, split by what its lines buy (PurposeValues).
 func (e *PurchaseOrder) ToCashDocumentFrames(lines []finance.CashDocumentFrame) []finance.CashDocumentFrame {
 	if e.Status != PurchaseOrderStatusConfirmed && e.Status != PurchaseOrderStatusFulfilled {
 		return lines
 	}
-	return finance.AppendCashDocumentFrames(lines, finance.CashDocument{
+	return finance.AppendPurchaseCashDocumentFrames(lines, finance.CashDocument{
 		Date: e.Date, SiteID: e.SiteID, OpenKind: finance.CashDocumentKindPurchaseOrderOpen,
 		SettledKind: finance.CashDocumentKindPurchaseOrderSettled, DueDate: e.PaymentDate, DocumentDate: e.DocIssueDate,
 		IsForeignCurrency: e.CurrencyType == finance.CurrencyUSD,
 		Groups:            finance.PurchaseCashGroups(e.PurchaseDocument(), e.TotalAmount), OpenAmount: e.DebtAmount,
-	})
+	}, e.PurposeValues())
+}
+
+// PurposeValues is the value of the order's lines by what they buy, in line order of first appearance:
+// a product line (no account) is merchandise, a supply line follows its account.
+func (e *PurchaseOrder) PurposeValues() []finance.CashDocumentPurposeValue {
+	purposeValues := []finance.CashDocumentPurposeValue{}
+	for _, line := range e.Lines {
+		purpose := finance.PurchasePurposeMerchandise
+		if line.AccountCode != 0 {
+			purpose = finance.PurchasePurposeOfAccount(line.AccountCode)
+		}
+		lineValue := int64(line.Quantity) * int64(line.Price)
+		index := slices.IndexFunc(purposeValues, func(purposeValue finance.CashDocumentPurposeValue) bool { return purposeValue.Purpose == purpose })
+		if index < 0 {
+			purposeValues = append(purposeValues, finance.CashDocumentPurposeValue{Purpose: purpose})
+			index = len(purposeValues) - 1
+		}
+		purposeValues[index].Value += lineValue
+	}
+	return purposeValues
 }
 
 // ReceptionAccountOf is the account a received product posts to: its supply line's account, else
@@ -232,7 +253,7 @@ func (e PurchaseOrderTable) GetSchema() db.TableSchema {
 			{Type: db.TypeCacheGroup, Keys: db.Cols(e.DocIssueDate)},
 		},
 		DataFrames: []db.DataFrame{{
-			Shared: finance.CashDocumentsFrame, Version: 1, ToFrames: db.ToFrames((*PurchaseOrder).ToCashDocumentFrames),
+			Shared: finance.CashDocumentsFrame, Version: 2, ToFrames: db.ToFrames((*PurchaseOrder).ToCashDocumentFrames),
 			OwnedRows: finance.OwnedCashDocumentKinds(finance.CashDocumentKindPurchaseOrderOpen, finance.CashDocumentKindPurchaseOrderSettled),
 		}},
 	}

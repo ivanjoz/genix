@@ -1,5 +1,5 @@
 import { notifyFailure } from '@genix/ui/notify';
-import { GetHandler, GETWithGroupCache, POST } from '#libs/ui-runtime.svelte.ts'
+import { GetHandler, POST } from '#libs/ui-runtime.svelte.ts'
 import type { IPurchaseDocument } from '#core/purchase-document.ts'
 import { tr } from '#core/store.svelte.ts'
 
@@ -206,6 +206,23 @@ export class ExpensesScheduledService extends GetHandler<IExpenseScheduled> {
   }
 }
 
+// Every period generated from a schedule (origin 1 = scheduled), live history pending and paid,
+// delta-synced (GET.expenses?origin=1 answers { Scheduled }). The page filters one schedule's.
+export class ScheduledExpensePeriodsService extends GetHandler<IExpense> {
+  route = "expenses?origin=1"
+  useCache = { min: 0.5, ver: 1 }
+  inferRemoveFromStatus = true
+
+  records: IExpense[] = $state([])
+  recordsMap: Map<number, IExpense> = $state(new Map())
+
+  handler(result: { Scheduled?: IExpense[] }): void {
+    this.records = []
+    this.recordsMap = new Map()
+    this.addSavedRecords(...(result?.Scheduled || []))
+  }
+}
+
 // --- Report-style POST / GET calls --------------------------------------------------
 
 export const postExpense = (data: IExpense): Promise<IExpense> => {
@@ -258,13 +275,15 @@ export const postExpensePayment = (
   return POST({ data, route: "expense-payment", refreshRoutes: ["expenses", "cash-banks"] })
 }
 
-// getSchedulePeriods triggers lazy period materialization on the backend and returns the
-// schedule's Expense periods, read as the schedule's cache group (downloaded again only after one
-// of its periods changed).
-export const getSchedulePeriods = async (scheduleID: number): Promise<IExpense[]> => {
+// getSchedulePeriods creates the schedule's missing periods up to today (POST.expense-schedule-periods,
+// see EXPENSES.md §5), brings the scheduled-periods delta up to date in the same request, and returns
+// the schedule's periods.
+export const getSchedulePeriods = async (
+  scheduledPeriods: ScheduledExpensePeriodsService, scheduleID: number,
+): Promise<IExpense[]> => {
   try {
-    const groups = await GETWithGroupCache<IExpense>('expense-schedule-periods', { scheduleID: String(scheduleID) })
-    return groups.flatMap((group) => group.records || []).filter((period) => (period?.ID || 0) > 0)
+    await scheduledPeriods.writeAndSync('expense-schedule-periods', { ScheduleID: scheduleID })
+    return scheduledPeriods.records.filter((period) => period.ExpenseScheduledID === scheduleID)
   } catch (error) {
     notifyFailure(error as string)
     throw error

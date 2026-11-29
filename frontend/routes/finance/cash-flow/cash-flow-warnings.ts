@@ -81,7 +81,7 @@ const RECORD_LIMIT = 50
 const RECONCILIATION_MAX_AGE_DAYS = 30
 
 /** Builds one warning from its offending records, capped like the backend's. */
-const makeWarning = (code: string, records: { ID: number, Label: string, amountPEN: number }[]): ICashFlowServerWarning => ({
+export const makeWarning = (code: string, records: { ID: number, Label: string, amountPEN: number }[]): ICashFlowServerWarning => ({
   Code: code,
   AmountAtStakePEN: records.reduce((total, record) => total + Math.abs(record.amountPEN), 0),
   Records: records.slice(0, RECORD_LIMIT).map(({ ID, Label }) => ({ ID, Label })),

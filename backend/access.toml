@@ -73,7 +73,7 @@ name = "Configuración"
 group = 1
 levels = 14
 frontend_routes = "company/configuration"
-backend_apis = "GET.company-parametros,POST.company-parametros,POST.system-parameters,POST.initial-data,GET.company-secrets,POST.company-secrets,POST.company-secrets-test"
+backend_apis = "GET.company-parameters,POST.company-parameters,POST.system-parameters,POST.initial-data,GET.company-secrets,POST.company-secrets,POST.company-secrets-test"
 
 [[access]]
 id = 2
@@ -169,7 +169,7 @@ name = "Punto de Venta"
 group = 3
 levels = 14
 frontend_routes = "sales/sale_order_create"
-backend_apis = "GET.company-parametros,POST.sale-order,POST.system-parameters,POST.sale-order-v2,POST.sale-order-v3"
+backend_apis = "POST.sale-order,POST.system-parameters,POST.sale-order-v2,POST.sale-order-v3"
 sub_accesses_ids = [2, 3]
 sub_accesses_names = ["Recibir Pago", "Despachar Producto"]
 
@@ -283,13 +283,14 @@ frontend_routes = "sales/sales-report"
 backend_apis = ""
 
 # The sales forecast (plan/SALES_FORECAST_PLAN.md): computed in the browser from read-only frames.
+# It writes one system parameter: the sales plan's pull on the forecasts (§11).
 [[access]]
 id = 69
 name = "Pronóstico Ventas"
 group = 3
 levels = 14
 frontend_routes = "sales/sales-forecast"
-backend_apis = ""
+backend_apis = "POST.system-parameters"
 
 [[access]]
 id = 13
@@ -301,10 +302,10 @@ backend_apis = "POST.shipping-costs"
 
 [[access]]
 id = 28
-name = "Proyección Ventas"
+name = "Plan de Ventas"
 group = 3
 levels = 14
-frontend_routes = "sales/sale_planning"
+frontend_routes = "sales/sales-plan"
 backend_apis = "POST.sales-planning,POST.seasonality-curve"
 
 # Calendar effects for the sales forecast (plan/SALES_FORECAST_PLAN.md §10.4). The global Peru
@@ -323,7 +324,7 @@ name = "Gestión de Stock"
 group = 4
 levels = 14
 frontend_routes = "logistics/products-stock"
-backend_apis = "GET.company-parametros,POST.productos-stock,POST.product-stock-lot-status"
+backend_apis = "POST.productos-stock,POST.product-stock-lot-status"
 
 [[access]]
 id = 29
@@ -379,7 +380,7 @@ name = "Gastos"
 group = 5
 levels = 14
 frontend_routes = "finance/expenses"
-backend_apis = "POST.expenses,POST.expenses-scheduled,POST.expense-payment,POST.expense-inventory,GET.supply-material,POST.supply-material"
+backend_apis = "POST.expenses,POST.expenses-scheduled,POST.expense-schedule-periods,POST.expense-payment,POST.expense-inventory,GET.supply-material,POST.supply-material"
 
 # Loans the company owes. GET.loans is mapped so only loan and cash flow holders read the debts.
 [[access]]
@@ -404,7 +405,7 @@ name = "Flujo de Caja"
 group = 5
 levels = 14
 frontend_routes = "finance/cash-flow"
-backend_apis = "GET.cash-flow-commitments,GET.cash-flow-entries,POST.cash-flow-entries,GET.loans"
+backend_apis = "GET.cash-flow-entries,POST.cash-flow-entries,GET.loans,GET.cash-banks-movements-manual,GET.hr-payroll-cash-projection"
 
 [[access]]
 id = 37

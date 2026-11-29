@@ -1,6 +1,12 @@
 package types
 
-import "app/db"
+import (
+	"app/core"
+	"app/db"
+	"slices"
+	"strconv"
+	"strings"
+)
 
 // The cash-documents DataFrame (plan/CASH_DOCUMENTS_FRAME_PLAN.md): what the cash flow forecast needs
 // from every document that moves cash — sales, expenses, purchase orders, assets — precomputed on each
@@ -24,6 +30,32 @@ const (
 	CashDocumentKindAssetOpen               int8 = 30
 	CashDocumentKindAssetSettled            int8 = 31
 )
+
+// Purpose: what a purchase buys (plan/PURCHASE_PURPOSE_FORECAST_PLAN.md §2). The cash flow shows
+// each one on its own rows and forecasts merchandise and supplies from the sales forecast. 0 is not
+// a purchase: a sale, or an asset purchase (its Kind already says what it is).
+const (
+	PurchasePurposeMerchandise int8 = 1 // products bought to resell
+	PurchasePurposeSupplies    int8 = 2 // materials to produce
+	PurchasePurposeOther       int8 = 3 // office, services, everything else
+	PurchasePurposeEquipment   int8 = 4 // a supply that is equipment: shown with the assets
+)
+
+// PurchasePurposeOfAccount is the purpose of a purchase by the PCGE account it posts to: 601
+// mercaderías; 602 materias primas, 603 materiales auxiliares, 604 envases are supplies to produce;
+// 33 is equipment; anything else (656 suministros consumed on purchase, the expense accounts) is other.
+func PurchasePurposeOfAccount(accountCode int32) int8 {
+	code := strconv.Itoa(int(accountCode))
+	switch {
+	case strings.HasPrefix(code, "601"):
+		return PurchasePurposeMerchandise
+	case strings.HasPrefix(code, "602"), strings.HasPrefix(code, "603"), strings.HasPrefix(code, "604"):
+		return PurchasePurposeSupplies
+	case strings.HasPrefix(code, "33"):
+		return PurchasePurposeEquipment
+	}
+	return PurchasePurposeOther
+}
 
 // TaxGroup: how the tax comes out of a row's amount, so no tax column is stored. 1–7 are IGV
 // treatments of a gross amount; 8 onward are taxes charged besides the IGV, whose row amount is the
@@ -62,6 +94,8 @@ type CashDocumentFrame struct {
 	Date   int16 `frame:"part,13"`
 	SiteID int16 `frame:"key,14"`
 	Kind   int8  `frame:"row,6"`
+	// Purpose is what a purchase buys (PurchasePurpose*), 0 on sales and asset purchases.
+	Purpose int8 `frame:"row,3"`
 	// TaxGroup holds up to 64 values: the IGV treatments and the taxes charged besides the IGV.
 	TaxGroup int8 `frame:"row,6"`
 	// DocumentOffset is 0 for local currency; for dollars, the rate of day Date + DocumentOffset − 128
@@ -75,7 +109,7 @@ type CashDocumentFrame struct {
 // CashDocumentsFrame is the shared declaration: SaleOrder, Expense, PurchaseOrder and Asset each
 // write their Kinds of it.
 var CashDocumentsFrame = db.DeclareSharedFrame[CashDocumentFrame](db.SharedFrame{
-	Name: "cash-documents", Version: 1, UseWeekSpread: true, OwnerRow: "Kind"})
+	Name: "cash-documents", Version: 2, UseWeekSpread: true, OwnerRow: "Kind"})
 
 // CashDocumentAmount is one tax group's part of a document, in the document's currency.
 type CashDocumentAmount struct {
@@ -88,6 +122,9 @@ type CashDocument struct {
 	Date                  int16
 	SiteID                int16
 	OpenKind, SettledKind int8
+	// Purpose is what the document buys; a purchase that buys several is split by
+	// AppendPurchaseCashDocumentFrames, one document per purpose.
+	Purpose int8
 	// DueDate is when the open part falls due, 0 without one; DocumentDate is the comprobante's date.
 	DueDate, DocumentDate int16
 	IsForeignCurrency     bool
@@ -131,7 +168,8 @@ func AppendCashDocumentFrames(lines []CashDocumentFrame, document CashDocument) 
 			}
 		}
 		spreadOpen += groupOpen
-		row := CashDocumentFrame{Date: document.Date, SiteID: document.SiteID, TaxGroup: group.TaxGroup, DocumentOffset: documentOffset}
+		row := CashDocumentFrame{Date: document.Date, SiteID: document.SiteID, Purpose: document.Purpose, TaxGroup: group.TaxGroup,
+			DocumentOffset: documentOffset}
 		if groupOpen != 0 {
 			row.Kind, row.DueOffset, row.Amount = document.OpenKind, dueOffset, int32(groupOpen)
 			lines = append(lines, row)
@@ -145,12 +183,55 @@ func AppendCashDocumentFrames(lines []CashDocumentFrame, document CashDocument) 
 		if memo.Amount == 0 {
 			continue
 		}
-		row := CashDocumentFrame{Date: document.Date, SiteID: document.SiteID, TaxGroup: memo.TaxGroup,
+		row := CashDocumentFrame{Date: document.Date, SiteID: document.SiteID, Purpose: document.Purpose, TaxGroup: memo.TaxGroup,
 			DocumentOffset: documentOffset, Kind: document.SettledKind, Amount: memo.Amount}
 		if memo.IsOpen {
 			row.Kind, row.DueOffset = document.OpenKind, dueOffset
 		}
 		lines = append(lines, row)
+	}
+	return lines
+}
+
+// CashDocumentPurposeValue is the value of a purchase's lines that buy one Purpose.
+type CashDocumentPurposeValue struct {
+	Purpose int8
+	Value   int64
+}
+
+// AppendPurchaseCashDocumentFrames appends a purchase that buys several things once per purpose: each
+// purpose takes, of every tax group and of the open amount, the share its lines' value has of all the
+// lines. The last purpose takes the rounding left, so the parts add up to the document. A purchase
+// whose lines are worth nothing goes whole to its first purpose.
+func AppendPurchaseCashDocumentFrames(lines []CashDocumentFrame, document CashDocument, purposeValues []CashDocumentPurposeValue) []CashDocumentFrame {
+	totalValue := int64(0)
+	for _, purposeValue := range purposeValues {
+		totalValue += max(purposeValue.Value, 0)
+	}
+	if len(purposeValues) == 0 {
+		return AppendCashDocumentFrames(lines, document)
+	}
+	if totalValue <= 0 {
+		document.Purpose = purposeValues[0].Purpose
+		return AppendCashDocumentFrames(lines, document)
+	}
+	groupsLeft := slices.Clone(document.Groups)
+	openLeft := int64(document.OpenAmount)
+	for purposeIndex, purposeValue := range purposeValues {
+		part := document
+		part.Purpose = purposeValue.Purpose
+		part.Groups = make([]CashDocumentAmount, len(document.Groups))
+		isLast := purposeIndex == len(purposeValues)-1
+		share := func(amount int64) int64 { return amount * max(purposeValue.Value, 0) / totalValue }
+		for groupIndex, group := range document.Groups {
+			groupPart := core.If(isLast, int64(groupsLeft[groupIndex].Amount), share(int64(group.Amount)))
+			part.Groups[groupIndex] = CashDocumentAmount{TaxGroup: group.TaxGroup, Amount: int32(groupPart)}
+			groupsLeft[groupIndex].Amount -= int32(groupPart)
+		}
+		openPart := core.If(isLast, openLeft, share(int64(document.OpenAmount)))
+		part.OpenAmount = int32(openPart)
+		openLeft -= openPart
+		lines = AppendCashDocumentFrames(lines, part)
 	}
 	return lines
 }
@@ -215,17 +296,11 @@ func OwnedCashDocumentKinds(kinds ...int8) []int64 {
 	return owned
 }
 
-// IsOpenPayableCashDocumentKind: what the company still owes on an expense, a schedule's period, a
-// purchase order or an asset purchase.
-func IsOpenPayableCashDocumentKind(kind int8) bool {
-	return kind == CashDocumentKindExpenseOpen || kind == CashDocumentKindScheduledExpenseOpen ||
-		kind == CashDocumentKindPurchaseOrderOpen || kind == CashDocumentKindAssetOpen
-}
-
 // CashDocumentSelection is what a cash flow drill-down asks for (GET.cash-documents-day): the open
-// documents of one Kind dated on one of Dates, on one site unless AllSites.
+// documents of one Kind and Purpose dated on one of Dates, on one site unless AllSites.
 type CashDocumentSelection struct {
 	Kind     int8
+	Purpose  int8
 	Dates    map[int16]bool
 	SiteID   int16
 	AllSites bool
@@ -236,7 +311,7 @@ type CashDocumentSelection struct {
 func (selection CashDocumentSelection) OpenAmountOf(lines []CashDocumentFrame) int64 {
 	openAmount := int64(0)
 	for _, line := range lines {
-		if line.Kind == selection.Kind && selection.Dates[line.Date] && (selection.AllSites || line.SiteID == selection.SiteID) &&
+		if line.Kind == selection.Kind && line.Purpose == selection.Purpose && selection.Dates[line.Date] && (selection.AllSites || line.SiteID == selection.SiteID) &&
 			!IsCashDocumentMemoTaxGroup(line.TaxGroup) {
 			openAmount += int64(line.Amount)
 		}

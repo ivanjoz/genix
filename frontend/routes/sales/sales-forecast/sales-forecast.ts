@@ -2,6 +2,7 @@ import type { FrameFileRows } from '@genix/ui/cache'
 import type { SiteProductStockSeries } from '#core/stock-closing.ts'
 import type { IProduct } from '#services/production/products.svelte.ts'
 import { CURRENCY_PEN, convertUnitPrice, normalizeCurrency } from '#routes/finance/exchange-rate/exchange-rate.ts'
+import { pullForecastTowardPlan, sharesOf } from '#core/sales-plan.ts'
 
 // The sales forecast page (plan/SALES_FORECAST_PLAN.md): the series the engine reads, assembled from
 // the sale-quantity frame and the end-of-day stock, and what the page shows of its answer. The engine
@@ -334,9 +335,12 @@ export interface IForecastRow {
 	siteID: number
 	productID: number
 	categoryID: number
-	/** Mixed: a merged row whose sites run different models (or scenarios). */
-	model: 'HoltWinters' | 'Tsb' | 'Mixed'
-	scenario: 'A' | 'B' | 'C' | 'Mixed'
+	/**
+	 * Mixed: a merged row whose sites run different models (or scenarios). Plan: a planned product that
+	 * never sold at the site, forecast from its sales plan alone (no scenario: '-').
+	 */
+	model: 'HoltWinters' | 'Tsb' | 'Mixed' | 'Plan'
+	scenario: 'A' | 'B' | 'C' | 'Mixed' | '-'
 	/** Forecast per day of the horizon. */
 	forecast: number[]
 	projectionWeeks: IProjectionWeek[]
@@ -376,6 +380,50 @@ export const forecastRowsOf = (series: IForecastSeries[], result: IForecastRunRe
 			worseThanNaive: worseThanNaivePositions.has(position) || mase > 1,
 		}
 	})
+}
+
+/**
+ * rowsPulledTowardPlan bends each planned product's forecast toward its sales plan, its sites together
+ * (core/sales-plan.ts pullForecastTowardPlan); the rest keep the engine's. A planned product that
+ * never sold gets one row per site, forecast from the plan alone and split by the sites' shares of the
+ * units sold over the holdout. plannedByProduct holds the planned units per day of the horizon.
+ */
+export const rowsPulledTowardPlan = (
+	rows: IForecastRow[], plannedByProduct: Map<number, number[]>, pull: number,
+	categoryIDOfProduct: (productID: number) => number, stockTodayOf: (siteID: number, productID: number) => number,
+): IForecastRow[] => {
+	if (pull <= 0 || plannedByProduct.size === 0) return rows
+	const forecastBySiteOfProduct = new Map<number, Map<number, number[]>>()
+	const soldBySite = new Map<number, number>()
+	for (const row of rows) {
+		soldBySite.set(row.siteID, (soldBySite.get(row.siteID) || 0) + row.lastSales)
+		if (!plannedByProduct.has(row.productID)) continue
+		const forecastBySite = forecastBySiteOfProduct.get(row.productID) || new Map<number, number[]>()
+		forecastBySite.set(row.siteID, row.forecast)
+		forecastBySiteOfProduct.set(row.productID, forecastBySite)
+	}
+	const companySiteShares = sharesOf(soldBySite)
+
+	const pulledForecastByKey = new Map<string, number[]>()
+	const planOnlyRows: IForecastRow[] = []
+	for (const [productID, plannedByDay] of plannedByProduct) {
+		const pulledBySite = pullForecastTowardPlan(forecastBySiteOfProduct.get(productID) || new Map(), plannedByDay, pull, companySiteShares)
+		const isPlanOnly = !forecastBySiteOfProduct.has(productID)
+		for (const [siteID, forecast] of pulledBySite) {
+			const key = `${siteID}_${productID}`
+			if (!isPlanOnly) { pulledForecastByKey.set(key, forecast); continue }
+			planOnlyRows.push({
+				key, siteID, productID, categoryID: categoryIDOfProduct(productID), model: 'Plan', scenario: '-',
+				forecast, projectionWeeks: projectionWeeksOf(forecast), lastSales: 0, stockToday: stockTodayOf(siteID, productID),
+				emptyShelfDays: 0, wape: NaN, mase: NaN, worseThanNaive: false,
+			})
+		}
+	}
+	const pulledRows = rows.map((row) => {
+		const forecast = pulledForecastByKey.get(row.key)
+		return forecast ? { ...row, forecast, projectionWeeks: projectionWeeksOf(forecast) } : row
+	})
+	return [...pulledRows, ...planOnlyRows]
 }
 
 /** Sales-weighted mean of a per-site accuracy ratio, skipping the sites where it is undefined. */

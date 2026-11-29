@@ -2,13 +2,14 @@ import type { FrameFileRows } from '@genix/ui/cache'
 import { periodOfDay } from '#routes/hr/payroll/payroll.ts'
 import type { ICashFlowCommitment, ICashFlowServerWarning } from '#services/finance/cash-flow.svelte.ts'
 import { igvOfGross, isMemoTaxGroup } from '#core/tax-groups.ts'
+import { pullForecastTowardPlan, sharesOf } from '#core/sales-plan.ts'
 import {
-  isSaleKind, isScheduledExpenseKind, rowAmountLocal, spendingGroupOf, type ICashDocumentRow, type ITaxPeriodBase,
-  type ITaxRules,
+  isSaleKind, isScheduledExpenseKind, KIND_ASSET_OPEN, PURPOSE_EQUIPMENT, PURPOSE_MERCHANDISE, PURPOSE_SUPPLIES, rowAmountLocal,
+  spendingGroupOf, type ICashDocumentRow, type ITaxPeriodBase, type ITaxRules,
 } from './cash-flow-documents.ts'
 import {
-  CASH_FLOW_LAYER_FORECAST, CASH_FLOW_STREAM_FORECAST_COLLECTIONS, CASH_FLOW_STREAM_FORECAST_OUTFLOWS,
-  CASH_FLOW_STREAM_FORECAST_TAXES, toPEN,
+  CASH_FLOW_LAYER_FORECAST, CASH_FLOW_STREAM_FORECAST_ASSETS, CASH_FLOW_STREAM_FORECAST_COLLECTIONS, CASH_FLOW_STREAM_FORECAST_MERCHANDISE,
+  CASH_FLOW_STREAM_FORECAST_OTHER, CASH_FLOW_STREAM_FORECAST_SUPPLIES, CASH_FLOW_STREAM_FORECAST_TAXES, toPEN,
 } from './cash-flow.ts'
 
 // The Forecast layer of the cash flow (plan/CASH_FLOW_FORECAST_PLAN.md §4, §6, §7.3): the documents
@@ -34,14 +35,17 @@ export const HISTORY_SHORT_DAYS = 90
  */
 export const CHANGE_CHECK_DAYS = 120
 /** Bump when the series' meaning changes: a stored state of another version is fitted from scratch. */
-export const ENGINE_STATE_VERSION = 2
+export const ENGINE_STATE_VERSION = 3
 
-// Series ids inside the engine: the sales of a site are product 0; its unscheduled spending of a
-// kind is product 1000 + its Kind group (10 expenses, 20 purchase orders, 30 assets). Sales of every
-// site share one category pool; each spending kind is its own pool across sites.
+// Series ids inside the engine: the sales of a site are product 0; its unscheduled spending that does
+// not follow the sales is product OTHER_SPENDING_PRODUCT_ID (office, services) or ASSETS_PRODUCT_ID
+// (asset purchases and equipment). Merchandise and supplies are no series: they follow the sales
+// forecast (restock ratios, plan/PURCHASE_PURPOSE_FORECAST_PLAN.md §5). Sales of every site share one
+// category pool; each spending product is its own pool across sites.
 export const SALES_PRODUCT_ID = 0
 const SALES_CATEGORY_ID = 1
-const OUTFLOW_PRODUCT_BASE = 1000
+export const OTHER_SPENDING_PRODUCT_ID = 1003
+export const ASSETS_PRODUCT_ID = 1030
 
 // The cash-delay frame (backend finance/types CashDelayFrame): Keys [Date, CashBankID], then rows
 // and sums in declaration order.
@@ -80,13 +84,27 @@ export interface ICashFlowSeriesBuild {
   firstSaleDayBySite: Map<number, number>
   /** Crédito fiscal over gross amount of the spending in the window: the IGV a forecast purchase recovers. */
   purchaseTaxRatio: number
+  /** What each buying site spends on merchandise and on supplies per sol the company sells. */
+  restockRatios: IRestockRatio[]
 }
 
 /**
- * buildCashFlowSeries sums the cash-documents rows into one sales series per site (open and settled
- * sales) and one spending series per site and kind (expenses, purchase orders, assets), over the
- * window, in soles. A schedule's periods are left out: the schedules project them. Sales of no site
- * (site 0) are a series of their own: their cash is the company lane's, as the Known receivables are.
+ * A restock ratio: the share of the company's sales that one site spends buying one purpose
+ * (merchandise or supplies) — margin, waste and stock build-up included, as no sale stores its cost.
+ * Against the company's sales, not the site's: a warehouse that buys for every store has no sales of
+ * its own (plan/PURCHASE_PURPOSE_FORECAST_PLAN.md §5).
+ */
+export interface IRestockRatio { siteID: number, purpose: number, ratio: number }
+
+const isRestockPurpose = (purpose: number) => purpose === PURPOSE_MERCHANDISE || purpose === PURPOSE_SUPPLIES
+
+/**
+ * buildCashFlowSeries sums the cash-documents rows over the window, in soles: one sales series per site
+ * (open and settled sales), and per site one series of other spending and one of asset purchases
+ * (equipment included). Merchandise and supplies make no series: they give the restock ratios, from
+ * the company's first sale on (stock bought before selling started would read as a cost of sales). A
+ * schedule's periods are left out: the schedules project them. Sales of no site (site 0) are a series
+ * of their own: their cash is the company lane's, as the Known receivables are.
  */
 export function buildCashFlowSeries(rows: ICashDocumentRow[], window: ICashFlowWindow, sellRateOfDay: (day: number) => number): ICashFlowSeriesBuild {
   const dayCount = window.lastDay - window.startDay + 1
@@ -104,6 +122,7 @@ export function buildCashFlowSeries(rows: ICashDocumentRow[], window: ICashFlowW
   let firstSaleDay: number | undefined
   const firstSaleDayBySite = new Map<number, number>()
   let spendingCents = 0, spendingTaxCents = 0
+  const restockRows: { siteID: number, purpose: number, date: number, cents: number }[] = []
   for (const row of rows) {
     const dayIndex = row.date - window.startDay
     // A memo is beside its document's total (a free line's value, a detracción, a retención): the
@@ -117,14 +136,44 @@ export function buildCashFlowSeries(rows: ICashDocumentRow[], window: ICashFlowW
       if (row.date < (firstSaleDayBySite.get(row.siteID) ?? Infinity)) firstSaleDayBySite.set(row.siteID, row.date)
       continue
     }
-    const productID = OUTFLOW_PRODUCT_BASE + spendingGroupOf(row.kind)
-    valuesOf(row.siteID, productID, productID)[dayIndex] += amountCents / 100
     spendingCents += amountCents
     spendingTaxCents += igvOfGross(row.taxGroup, amountCents)
+    if (isRestockPurpose(row.purpose)) {
+      restockRows.push({ siteID: row.siteID, purpose: row.purpose, date: row.date, cents: amountCents })
+      continue
+    }
+    const isAsset = spendingGroupOf(row.kind) === KIND_ASSET_OPEN || row.purpose === PURPOSE_EQUIPMENT
+    const productID = isAsset ? ASSETS_PRODUCT_ID : OTHER_SPENDING_PRODUCT_ID
+    valuesOf(row.siteID, productID, productID)[dayIndex] += amountCents / 100
   }
 
   const series = [...seriesByKey.values()].sort((left, right) => left.siteID - right.siteID || left.productID - right.productID)
-  return { series, firstSaleDay, firstSaleDayBySite, purchaseTaxRatio: spendingCents > 0 ? spendingTaxCents / spendingCents : 0 }
+  return {
+    series, firstSaleDay, firstSaleDayBySite, purchaseTaxRatio: spendingCents > 0 ? spendingTaxCents / spendingCents : 0,
+    restockRatios: restockRatiosOf(restockRows, series, window, firstSaleDay),
+  }
+}
+
+/** The restock ratios over the days from the company's first sale: each site and purpose's purchases ÷ every sale. */
+function restockRatiosOf(restockRows: { siteID: number, purpose: number, date: number, cents: number }[], series: ICashFlowSeries[],
+  window: ICashFlowWindow, firstSaleDay: number | undefined): IRestockRatio[] {
+  if (firstSaleDay === undefined) return []
+  const firstIndex = firstSaleDay - window.startDay
+  const salesCents = series.filter((oneSeries) => isSalesSeries(oneSeries.productID))
+    .reduce((total, oneSeries) => total + oneSeries.values.slice(firstIndex).reduce((sum, value) => sum + value * 100, 0), 0)
+  if (salesCents <= 0) return []
+  const centsBySitePurpose = new Map<string, IRestockRatio>()
+  for (const restockRow of restockRows) {
+    if (restockRow.date < firstSaleDay) continue
+    const key = `${restockRow.siteID}_${restockRow.purpose}`
+    const ratio = centsBySitePurpose.get(key) || { siteID: restockRow.siteID, purpose: restockRow.purpose, ratio: 0 }
+    ratio.ratio += restockRow.cents
+    centsBySitePurpose.set(key, ratio)
+  }
+  return [...centsBySitePurpose.values()]
+    .map((ratio) => ({ ...ratio, ratio: ratio.ratio / salesCents }))
+    .filter((ratio) => ratio.ratio > 0)
+    .sort((left, right) => left.siteID - right.siteID || left.purpose - right.purpose)
 }
 
 /**
@@ -254,30 +303,6 @@ export function buildDelayCurves(
   }
 }
 
-/**
- * shiftOverdueReceivables moves each overdue receivable (the backend dates it today) to when its
- * site's collections usually arrive at that age: the median of the curve past the sale's age, so a
- * sale already late waits for the late part of the curve. Without collections that late, it stays today.
- */
-export function shiftOverdueReceivables(commitments: ICashFlowCommitment[], curves: IDelayCurves, today: number): ICashFlowCommitment[] {
-  return commitments.map((commitment) => {
-    const documentDate = commitment.DocumentDate || 0
-    const isOverdueReceivable = commitment.Stream === 1 && documentDate > 0 && commitment.Date === today
-      && (commitment.DueDate || documentDate) < today
-    if (!isOverdueReceivable) return commitment
-    const age = today - documentDate
-    const { shares } = curves.curveOf('collection', commitment.SiteID)
-    const lateShare = shares.slice(age + 1).reduce((total, share) => total + share, 0)
-    if (lateShare <= 0) return commitment
-    let cumulative = 0
-    for (let delay = age + 1; delay < shares.length; delay++) {
-      cumulative += shares[delay]
-      if (cumulative >= lateShare / 2) return { ...commitment, Date: Math.max(today, documentDate + delay) }
-    }
-    return commitment
-  })
-}
-
 /** The engine's answer the page needs: its series in state order and their forecast from firstDay. */
 export interface IEngineForecast {
   siteIDs: number[]
@@ -288,6 +313,98 @@ export interface IEngineForecast {
   values: number[]
 }
 
+/** Days of recent sales that stand for a planned product's own forecast (§17). */
+export const PLAN_RECENT_SALES_DAYS = 28
+
+// The "sale-summary" frame (backend sales/types SaleSummaryFrame): Keys [Date, SiteID], Rows
+// [ProductID], Sums [AmountPEN in cents, DebtAmountPEN, SoldQuantity, PendingQuantity].
+const SALE_KEY_SITE_ID = 1
+const SALE_ROW_PRODUCT_ID = 0
+const SALE_SUM_AMOUNT = 0
+const SALE_SUM_QUANTITY = 2
+// A frame file keeps a float sum as round(v × 1e6) (genix-orm dataframe.FloatScale).
+const FRAME_FLOAT_SCALE = 1e6
+
+/** Each product's recent sales, as the sales plan's pull on the cash flow reads them. */
+export interface IRecentProductSales {
+  /** Soles per day of each product at each site. */
+  dailySolesBySiteOfProduct: Map<number, Map<number, number>>
+  /** Each product's average sold price per unit, in soles. */
+  unitPriceOfProduct: Map<number, number>
+  /** Each site's share of the company's sales. */
+  companySiteShares: Map<number, number>
+}
+
+/** recentProductSalesOf adds up the sale-summary files of the last `days` days (one file per day and site). */
+export function recentProductSalesOf(files: FrameFileRows[], days: number): IRecentProductSales {
+  const centsBySiteOfProduct = new Map<number, Map<number, number>>()
+  const centsAndUnitsOfProduct = new Map<number, { cents: number, units: number }>()
+  const centsBySite = new Map<number, number>()
+  for (const file of files) {
+    const siteID = file.keys[SALE_KEY_SITE_ID] as number
+    const productIDs = file.rows[SALE_ROW_PRODUCT_ID] as number[]
+    const amounts = file.sums[SALE_SUM_AMOUNT] as number[]
+    const quantities = file.sums[SALE_SUM_QUANTITY] as number[]
+    productIDs.forEach((productID, rowIndex) => {
+      const productCentsBySite = centsBySiteOfProduct.get(productID) || new Map<number, number>()
+      productCentsBySite.set(siteID, (productCentsBySite.get(siteID) || 0) + amounts[rowIndex])
+      centsBySiteOfProduct.set(productID, productCentsBySite)
+      const totals = centsAndUnitsOfProduct.get(productID) || { cents: 0, units: 0 }
+      totals.cents += amounts[rowIndex]
+      totals.units += quantities[rowIndex] / FRAME_FLOAT_SCALE
+      centsAndUnitsOfProduct.set(productID, totals)
+      centsBySite.set(siteID, (centsBySite.get(siteID) || 0) + amounts[rowIndex])
+    })
+  }
+  const dailySolesBySiteOfProduct = new Map([...centsBySiteOfProduct].map(([productID, centsOfSite]) =>
+    [productID, new Map([...centsOfSite].map(([siteID, cents]) => [siteID, cents / 100 / days]))]))
+  const unitPriceOfProduct = new Map([...centsAndUnitsOfProduct]
+    .filter(([, totals]) => totals.units > 0 && totals.cents > 0)
+    .map(([productID, totals]) => [productID, totals.cents / 100 / totals.units]))
+  return { dailySolesBySiteOfProduct, unitPriceOfProduct, companySiteShares: sharesOf(centsBySite) }
+}
+
+/**
+ * pullSalesForecastTowardPlan bends the engine's sales toward the sales plan (§17). The engine
+ * forecasts each site's sales as one series in soles, not per product, so a planned product's own
+ * forecast is taken as its recent daily sales at each site, pulled toward its plan in soles (planned
+ * units × its recent average price, else its list price) by core/sales-plan.ts
+ * pullForecastTowardPlan; the difference lands on the site's sales series. plannedUnitsByProduct holds
+ * the planned units per day from the forecast's firstDay, over its horizon. A sum below 0 is cut to 0.
+ */
+export function pullSalesForecastTowardPlan(forecast: IEngineForecast, plannedUnitsByProduct: Map<number, number[]>,
+  recent: IRecentProductSales, listPriceOf: (productID: number) => number | undefined, pull: number): IEngineForecast {
+  if (pull <= 0 || plannedUnitsByProduct.size === 0) return forecast
+  const siteIDs = [...forecast.siteIDs], productIDs = [...forecast.productIDs], values = [...forecast.values]
+  const salesPositionOfSite = new Map<number, number>()
+  siteIDs.forEach((siteID, position) => { if (isSalesSeries(productIDs[position])) salesPositionOfSite.set(siteID, position) })
+  // A site with planned sales but no sales series of its own (too little history) gets one.
+  const salesPositionOf = (siteID: number) => {
+    let position = salesPositionOfSite.get(siteID)
+    if (position === undefined) {
+      position = siteIDs.push(siteID) - 1
+      productIDs.push(SALES_PRODUCT_ID)
+      values.push(...new Array(forecast.horizon).fill(0))
+      salesPositionOfSite.set(siteID, position)
+    }
+    return position
+  }
+
+  for (const [productID, plannedUnits] of plannedUnitsByProduct) {
+    const unitPrice = recent.unitPriceOfProduct.get(productID) ?? listPriceOf(productID)
+    if (!unitPrice) continue
+    const dailySolesBySite = recent.dailySolesBySiteOfProduct.get(productID) || new Map<number, number>()
+    const recentForecastBySite = new Map([...dailySolesBySite].map(([siteID, soles]) => [siteID, new Array<number>(forecast.horizon).fill(soles)]))
+    const pulledBySite = pullForecastTowardPlan(recentForecastBySite, plannedUnits.map((units) => units * unitPrice), pull, recent.companySiteShares)
+    for (const [siteID, pulledSoles] of pulledBySite) {
+      const position = salesPositionOf(siteID)
+      const recentSoles = dailySolesBySite.get(siteID) || 0
+      pulledSoles.forEach((soles, offset) => { values[position * forecast.horizon + offset] += soles - recentSoles })
+    }
+  }
+  return { ...forecast, siteIDs, productIDs, values: values.map((value) => Number.isFinite(value) ? Math.max(0, value) : value) }
+}
+
 export interface IForecastFlows {
   commitments: ICashFlowCommitment[]
   /** Forecast gross sales and spending of the whole company per day (PEN cents), for the taxes. */
@@ -295,43 +412,74 @@ export interface IForecastFlows {
   spendingByDay: Map<number, number>
 }
 
+// The forecast streams: each engine product's, then the restock purposes'.
+const STREAM_OF_SPENDING_PRODUCT: Record<number, number> = {
+  [OTHER_SPENDING_PRODUCT_ID]: CASH_FLOW_STREAM_FORECAST_OTHER, [ASSETS_PRODUCT_ID]: CASH_FLOW_STREAM_FORECAST_ASSETS,
+}
+const STREAM_OF_RESTOCK_PURPOSE: Record<number, number> = {
+  [PURPOSE_MERCHANDISE]: CASH_FLOW_STREAM_FORECAST_MERCHANDISE, [PURPOSE_SUPPLIES]: CASH_FLOW_STREAM_FORECAST_SUPPLIES,
+}
+const FORECAST_LABELS: Record<number, string> = {
+  [CASH_FLOW_STREAM_FORECAST_COLLECTIONS]: 'Collection of forecast sales|Cobro de ventas pronosticadas',
+  [CASH_FLOW_STREAM_FORECAST_MERCHANDISE]: 'Payment of merchandise to restock|Pago de mercadería para reponer',
+  [CASH_FLOW_STREAM_FORECAST_SUPPLIES]: 'Payment of supplies to produce|Pago de insumos para producir',
+  [CASH_FLOW_STREAM_FORECAST_OTHER]: 'Payment of forecast expenses|Pago de gastos pronosticados',
+  [CASH_FLOW_STREAM_FORECAST_ASSETS]: 'Payment of forecast assets|Pago de activos pronosticados',
+}
+
 /**
- * forecastFlows turns the engine's forecast documents into cash (§4): each day's forecast is spread
- * over the following days by its site's curve, cash(d) = Σ_k forecast(d − k) · share(k). Only
- * documents dated tomorrow or later are forecast: today's and the past are Known. One commitment per
- * stream, site and day, up to endDay.
+ * forecastFlows turns the forecast documents into cash (§4): each day's forecast is spread over the
+ * following days by its site's curve, cash(d) = Σ_k forecast(d − k) · share(k). The engine forecasts
+ * sales, other spending and assets; merchandise and supplies are bought on the day of the sales they
+ * restock: each restock ratio × the company's forecast sales of the day, paid by the buying site's
+ * curve. Only documents dated tomorrow or later are forecast: today's and the past are Known. One
+ * commitment per stream, site and day, up to endDay.
  */
-export function forecastFlows(forecast: IEngineForecast, curves: IDelayCurves, today: number, endDay: number): IForecastFlows {
+export function forecastFlows(forecast: IEngineForecast, curves: IDelayCurves, today: number, endDay: number,
+  restockRatios: IRestockRatio[]): IForecastFlows {
   const amountByStreamSiteDay = new Map<string, { stream: number, siteID: number, day: number, amount: number }>()
   const salesByDay = new Map<number, number>()
   const spendingByDay = new Map<number, number>()
+  // Adds a document of a day as cash over the following days, signed by its direction.
+  const addDocument = (stream: number, siteID: number, documentDay: number, documentCents: number, isInflow: boolean) => {
+    const totals = isInflow ? salesByDay : spendingByDay
+    totals.set(documentDay, (totals.get(documentDay) || 0) + documentCents)
+    const { shares } = curves.curveOf(isInflow ? 'collection' : 'payment', siteID)
+    for (let delay = 0; delay < shares.length && documentDay + delay <= endDay; delay++) {
+      if (!shares[delay]) continue
+      const day = documentDay + delay
+      const key = `${stream}_${siteID}_${day}`
+      const entry = amountByStreamSiteDay.get(key) || { stream, siteID, day, amount: 0 }
+      entry.amount += documentCents * shares[delay] * (isInflow ? 1 : -1)
+      amountByStreamSiteDay.set(key, entry)
+    }
+  }
+
   forecast.siteIDs.forEach((siteID, position) => {
-    const isSales = isSalesSeries(forecast.productIDs[position])
-    const stream = isSales ? CASH_FLOW_STREAM_FORECAST_COLLECTIONS : CASH_FLOW_STREAM_FORECAST_OUTFLOWS
-    const { shares } = curves.curveOf(isSales ? 'collection' : 'payment', siteID)
-    const totals = isSales ? salesByDay : spendingByDay
+    const productID = forecast.productIDs[position]
+    const isSales = isSalesSeries(productID)
+    const stream = isSales ? CASH_FLOW_STREAM_FORECAST_COLLECTIONS : STREAM_OF_SPENDING_PRODUCT[productID]
+    if (!stream) return
     for (let offset = 0; offset < forecast.horizon; offset++) {
       const documentDay = forecast.firstDay + offset
       // A series the engine could not forecast answers NaN: it adds nothing.
       const value = forecast.values[position * forecast.horizon + offset]
       const documentCents = Number.isFinite(value) ? Math.max(0, value) * 100 : 0
       if (documentDay <= today || documentDay > endDay || documentCents === 0) continue
-      totals.set(documentDay, (totals.get(documentDay) || 0) + documentCents)
-      for (let delay = 0; delay < shares.length && documentDay + delay <= endDay; delay++) {
-        if (!shares[delay]) continue
-        const day = documentDay + delay
-        const key = `${stream}_${siteID}_${day}`
-        const entry = amountByStreamSiteDay.get(key) || { stream, siteID, day, amount: 0 }
-        entry.amount += documentCents * shares[delay] * (isSales ? 1 : -1)
-        amountByStreamSiteDay.set(key, entry)
-      }
+      addDocument(stream, siteID, documentDay, documentCents, isSales)
     }
   })
+  // The restock purchases follow the forecast sales just summed, day by day.
+  const forecastSalesByDay = [...salesByDay]
+  for (const restockRatio of restockRatios) {
+    for (const [documentDay, salesCents] of forecastSalesByDay) {
+      addDocument(STREAM_OF_RESTOCK_PURPOSE[restockRatio.purpose], restockRatio.siteID, documentDay, salesCents * restockRatio.ratio, false)
+    }
+  }
+
   const commitments = [...amountByStreamSiteDay.values()]
     .map((entry): ICashFlowCommitment => ({
-      Stream: entry.stream, Layer: CASH_FLOW_LAYER_FORECAST, SiteID: entry.siteID, SourceID: 0,
-      Label: entry.stream === CASH_FLOW_STREAM_FORECAST_COLLECTIONS
-        ? 'Collection of forecast sales|Cobro de ventas pronosticadas' : 'Payment of forecast purchases and expenses|Pago de compras y gastos pronosticados',
+      Stream: entry.stream, Layer: CASH_FLOW_LAYER_FORECAST, SiteID: entry.siteID, SourceID: 0, Label: FORECAST_LABELS[entry.stream],
       Date: entry.day, DueDate: 0, Amount: Math.round(entry.amount), CurrencyType: 1,
     }))
     .filter((commitment) => commitment.Amount !== 0)

@@ -8,7 +8,8 @@
   import T from '#components/misc/T.svelte'
   import { tr } from '#core/store.svelte.ts'
   import { formatN } from '#libs/helpers.ts'
-  import { BcrpDefaultRates, ExchangeRatesService } from './exchange-rate.svelte'
+  import { BcrpDefaultRates, saveExchangeRates } from './exchange-rate.svelte'
+  import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
   import {
     buildCalendarRows,
     buildMonthDrafts,
@@ -26,7 +27,7 @@
     type RateKind,
   } from './exchange-rate'
 
-  const exchangeRates = new ExchangeRatesService(true)
+  companyGlobalInfo.fetch()
   const bcrpDefaults = new BcrpDefaultRates()
 
   const monthKeys = calendarMonthKeys(new Date(), MONTHS_OFFERED)
@@ -39,7 +40,7 @@
   onMount(() => { bcrpDefaults.load(monthKeys) })
 
   $effect(() => {
-    const fetchedRecords = exchangeRates.records
+    const fetchedRecords = companyGlobalInfo.exchangeRates
     untrack(() => {
       // A delta sync refreshes every month the user is not editing; dirty ones keep what was typed.
       mergeFetchedRates(monthDrafts, fetchedRecords)
@@ -135,8 +136,15 @@
     }
 
     showLoading(tr('Saving|Guardando') + '...')
-    await exchangeRates.postAndSync(recordsToSave)
-    hideLoading()
+    try {
+      await saveExchangeRates(recordsToSave)
+    } catch (saveError) {
+      // The failure was already notified by POST; the months stay dirty so the user can retry.
+      console.error('[exchange-rate] save error', saveError)
+      return
+    } finally {
+      hideLoading()
+    }
 
     for (const draft of monthDrafts) draft.isDirty = false
     notifySuccess(tr('Exchange rates saved|Tipos de cambio guardados'))

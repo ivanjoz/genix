@@ -8,21 +8,6 @@ import (
 	"fmt"
 )
 
-func GetExchangeRates(req *core.HandlerArgs) core.HandlerResponse {
-	records := []types.ExchangeRate{}
-
-	// Delta() keeps only active rows on a first sync and every status afterwards, so the client
-	// can evict the months that were deleted.
-	query := db.Query(&records)
-	query.CompanyID.Equals(req.User.CompanyID).Delta(req.GetDeltaCursor(), 1)
-
-	if err := query.Exec(); err != nil {
-		return req.MakeErr("Error al obtener los tipos de cambio:", err)
-	}
-
-	return req.MakeResponse(records)
-}
-
 func PostExchangeRates(req *core.HandlerArgs) core.HandlerResponse {
 	payload := []types.ExchangeRate{}
 	if err := json.Unmarshal([]byte(*req.Body), &payload); err != nil {

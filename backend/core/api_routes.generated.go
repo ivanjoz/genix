@@ -16,15 +16,16 @@ var APIRouteIDs = map[string]int16{
 	"GET.asset-depreciation":              114,
 	"GET.assets":                          115,
 	"GET.backups":                         2,
-	"GET.calendar-events":                 304,
+	"GET.calendar-events":                 304, // retired
 	"GET.cash-bank-movement-by-id":        3,
 	"GET.cash-banks":                      4,
 	"GET.cash-banks-movements":            5,
+	"GET.cash-banks-movements-manual":     321,
 	"GET.cash-banks-reconciliations":      6,
 	"GET.cash-delay":                      307,
 	"GET.cash-documents":                  318,
 	"GET.cash-documents-day":              320,
-	"GET.cash-flow-commitments":           315,
+	"GET.cash-flow-commitments":           315, // retired
 	"GET.cash-flow-entries":               316,
 	"GET.client-provider":                 7,
 	"GET.client-provider-ids":             8,
@@ -35,7 +36,9 @@ var APIRouteIDs = map[string]int16{
 	"GET.company-credit-usage-detail":     107, // retired
 	"GET.company-credit-usage-report":     108,
 	"GET.company-credit-usage-users":      109, // retired
-	"GET.company-parametros":              9,
+	"GET.company-global-info":             322,
+	"GET.company-parameters":              323,
+	"GET.company-parametros":              9, // retired
 	"GET.company-secrets":                 116,
 	"GET.company-users-by-ids":            113,
 	"GET.country-cities":                  10,
@@ -71,9 +74,9 @@ var APIRouteIDs = map[string]int16{
 	"GET.dining-table-orders":             271,
 	"GET.ecommerce-page-content":          13,
 	"GET.empresas":                        14,
-	"GET.exchange-rates":                  135,
+	"GET.exchange-rates":                  135, // retired
 	"GET.expense-ids":                     139,
-	"GET.expense-schedule-periods":        15,
+	"GET.expense-schedule-periods":        15,  // retired
 	"GET.expense-summary":                 308, // retired
 	"GET.expenses":                        16,
 	"GET.expenses-scheduled":              17,
@@ -89,6 +92,7 @@ var APIRouteIDs = map[string]int16{
 	"GET.hr-loans":                        176, // retired
 	"GET.hr-org":                          168,
 	"GET.hr-pay-advances":                 177, // retired
+	"GET.hr-payroll-cash-projection":      324,
 	"GET.hr-payroll-config":               178,
 	"GET.hr-payslips":                     179,
 	"GET.hr-payslips-employee":            180,
@@ -164,7 +168,7 @@ var APIRouteIDs = map[string]int16{
 	"GET.sale-summary":                    43,
 	"GET.sales-book":                      133,
 	"GET.sales-planning":                  44,
-	"GET.seasonality-curve":               45,
+	"GET.seasonality-curve":               45, // retired
 	"GET.sent-email":                      230,
 	"GET.sent-emails":                     231,
 	"GET.server-metrics":                  104,
@@ -173,8 +177,8 @@ var APIRouteIDs = map[string]int16{
 	"GET.supply-material":                 48,
 	"GET.system-memory-packages":          49,
 	"GET.system-metrics-stream":           50,
-	"GET.system-parameters":               51,
-	"GET.tax-due-calendar":                310,
+	"GET.system-parameters":               51,  // retired
+	"GET.tax-due-calendar":                310, // retired
 	"GET.users":                           52,
 	"GET.users-ids":                       53,
 	"GET.warehouse-movements":             54,
@@ -195,7 +199,8 @@ var APIRouteIDs = map[string]int16{
 	"POST.client-provider":                64,
 	"POST.company":                        65,
 	"POST.company-credit-budget":          111,
-	"POST.company-parametros":             66,
+	"POST.company-parameters":             325,
+	"POST.company-parametros":             66, // retired
 	"POST.company-secrets":                122,
 	"POST.company-secrets-test":           123,
 	"POST.crm-activity-type":              215,
@@ -225,6 +230,7 @@ var APIRouteIDs = map[string]int16{
 	"POST.exchange-rates":                 136,
 	"POST.expense-inventory":              129,
 	"POST.expense-payment":                68,
+	"POST.expense-schedule-periods":       326,
 	"POST.expenses":                       69,
 	"POST.expenses-scheduled":             70,
 	"POST.gallery-image":                  71,
@@ -346,7 +352,7 @@ func init() {
 }
 
 // MaxAPIRouteID is the highest number handed out so far, retired routes included.
-const MaxAPIRouteID int16 = 320
+const MaxAPIRouteID int16 = 326
 
 // APIRouteID resolves a "METHOD.route" path to its number. Zero means unknown — a 404, or a route
 // added since the last generation — and is never a valid assignment.

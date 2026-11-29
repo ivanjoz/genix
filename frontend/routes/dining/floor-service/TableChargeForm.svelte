@@ -12,7 +12,7 @@
   import { packGroupRows, packGroupRowsTotal, type IPackGroupRow } from '#core/sale-packs.ts'
   import { tr } from '#core/store.svelte.ts'
   import { formatN } from '#libs/helpers.ts'
-  import { EmpresaParametrosService } from '#routes/company/configuration/empresas.svelte.ts'
+  import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
   import { CajasService } from '#routes/finance/cash-banks/cajas.svelte.ts'
   import { ClientProviderService, ClientProviderType } from '#services/crm/client-provider.svelte.ts'
   import { TILL_IDENTITY_DOC_OPTIONS, deriveIdentityDocType } from '#services/crm/identity-doc.ts'
@@ -38,7 +38,7 @@
   let mode = $state<'charge' | 'annul'>('charge')
 
   const cashBanksService = new CajasService()
-  const companyService = new EmpresaParametrosService()
+  companyGlobalInfo.fetch()
   const clientsService = new ClientProviderService(ClientProviderType.CLIENT, true)
 
   let chargeForm = $state(newTableChargeForm())
@@ -51,7 +51,7 @@
   const billTotal = $derived(packGroupRowsTotal(billRows))
   const cashBanks = $derived(chargeCashBankOptions(cashBanksService.Cajas || []))
   // A sale is issued as a factura or a boleta, never under a note's series.
-  const seriesOptions = $derived((companyService.empresa.InvoiceSeries || [])
+  const seriesOptions = $derived((companyGlobalInfo.company.InvoiceSeries || [])
     .filter((series) => series.ss === 1 && (series.DocType === DOC_TYPE_FACTURA || series.DocType === DOC_TYPE_BOLETA))
     .map((series) => ({ ID: series.SeriesID, Name: `${tr(docTypeName(series.DocType)).toUpperCase()} · ${series.SeriesCode}` })))
   const clientModeOptions = [

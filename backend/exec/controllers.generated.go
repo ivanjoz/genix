@@ -76,6 +76,7 @@ func MakeControllers() []db.Controller {
 		db.MakeController[financeTypes.Expense](),
 		db.MakeController[financeTypes.ExpenseScheduled](),
 		db.MakeController[financeTypes.Loan](),
+		db.MakeController[financeTypes.PayrollCashProjection](),
 		db.MakeController[hrTypes.AfpRate](),
 		db.MakeController[hrTypes.Concept](),
 		db.MakeController[hrTypes.ContractAgreement](),
@@ -186,6 +187,7 @@ func init() {
 	db.RegisterTableFactory("expenses", func() db.Table { return db.MakeTable[financeTypes.Expense]() })
 	db.RegisterTableFactory("expenses_scheduled", func() db.Table { return db.MakeTable[financeTypes.ExpenseScheduled]() })
 	db.RegisterTableFactory("loans", func() db.Table { return db.MakeTable[financeTypes.Loan]() })
+	db.RegisterTableFactory("payroll_cash_projection", func() db.Table { return db.MakeTable[financeTypes.PayrollCashProjection]() })
 	db.RegisterTableFactory("hr_afp_rates", func() db.Table { return db.MakeTable[hrTypes.AfpRate]() })
 	db.RegisterTableFactory("hr_concepts", func() db.Table { return db.MakeTable[hrTypes.Concept]() })
 	db.RegisterTableFactory("hr_contracts_agreements", func() db.Table { return db.MakeTable[hrTypes.ContractAgreement]() })

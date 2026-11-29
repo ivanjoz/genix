@@ -22,9 +22,8 @@ import {
 import { ProductsService } from '#services/production/products.svelte.ts';
 import { PRODUCT_CHANNEL_PHYSICAL_STORE, isProductSoldIn } from '#core/product-channels.ts';
 import { SharedListsService } from "#services/business/shared-lists.svelte.ts";
-import { SystemParametersService } from '#services/services/system-parameters.svelte.ts';
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts';
 import { untrack } from 'svelte';
-import { EmpresaParametrosService } from '../../company/configuration/empresas.svelte';
 import { DOC_TYPE_BOLETA, DOC_TYPE_FACTURA, docTypeName } from '#core/sunat-doc-type.ts';
 import { tr } from '#core/store.svelte.ts';
 import type { IWarehouse } from "../../business/branches-warehouses/branches-warehouses.svelte";
@@ -44,7 +43,7 @@ import { buildSaleHistoryRow } from './sale_history';
 import type { SaleHistoryRow } from './sale_history.idb';
 import type { TicketContext } from './sale_ticket';
 import { exchangeRateSpread } from './sale_order';
-import { BcrpDefaultRates, ExchangeRatesService } from '#routes/finance/exchange-rate/exchange-rate.svelte.ts';
+import { BcrpDefaultRates } from '#routes/finance/exchange-rate/exchange-rate.svelte.ts';
 import {
   CURRENCY_PEN, CURRENCY_USD, EXCHANGE_RATE_MAX_AGE_DAYS, EXCHANGE_RATE_SCALE, currencySymbol,
   calendarMonthKeys, latestSellRate, normalizeCurrency,
@@ -58,10 +57,9 @@ import {
   const clientesService = new ClientProviderService(ClientProviderType.CLIENT, true);
   const productosService = new ProductsService(true);
   const listasService = new SharedListsService([2], true); // 2: Marcas
-  const parametrosService = new EmpresaParametrosService();
-  const systemParamsService = new SystemParametersService();
+  // The company (series, flags), the system parameters and the exchange rates.
+  companyGlobalInfo.fetch();
   const cajas = new CajasService()
-  const exchangeRatesService = new ExchangeRatesService(true)
   // The days the company did not load fall back to BCRP; the current and previous month cover
   // the whole look-back window.
   const bcrpDefaultRates = new BcrpDefaultRates()
@@ -96,7 +94,7 @@ import {
   ]);
 
   // Computed
-  const separarProcesoVenta = $derived(systemParamsService.recordsMap.get(1)?.ValueInts || []);
+  const separarProcesoVenta = $derived(companyGlobalInfo.systemParametersMap.get(1)?.ValueInts || []);
   const isSeparadoProceso = $derived(separarProcesoVenta.includes(2));
   const clientModeOptions = [
     { ID: 1, Name: "Selecionar Cliente" },
@@ -115,7 +113,7 @@ import {
   // A sale is only ever issued as a factura or a boleta; note series exist to correct a document
   // that already went out, so offering them here would mint a sale id no document can use.
   const invoiceSeriesOptions = $derived(
-    (parametrosService.empresa.InvoiceSeries || [])
+    (companyGlobalInfo.company.InvoiceSeries || [])
       .filter((series) => series.ss === 1
         && (series.DocType === DOC_TYPE_FACTURA || series.DocType === DOC_TYPE_BOLETA))
       .map((series) => ({
@@ -130,12 +128,12 @@ import {
   // already loads. The history itself stores only ids.
   const ticketContext = $derived<TicketContext>({
     company: {
-      name: parametrosService.empresa.Name || "",
-      legalName: parametrosService.empresa.LegalName || "",
-      ruc: parametrosService.empresa.RUC || "",
-      address: parametrosService.empresa.Address || "",
+      name: companyGlobalInfo.company.Name || "",
+      legalName: companyGlobalInfo.company.LegalName || "",
+      ruc: companyGlobalInfo.company.RUC || "",
+      address: companyGlobalInfo.company.Address || "",
     },
-    seriesByID: new Map((parametrosService.empresa.InvoiceSeries || [])
+    seriesByID: new Map((companyGlobalInfo.company.InvoiceSeries || [])
       .map((series) => [series.SeriesID, series] as const)),
     productsByID: productosService.recordsMap,
     // Built from `records` and not from `recordsMap`: syncIDs merges a fetched client by
@@ -187,9 +185,9 @@ import {
   
   // The rate the till previews with; the server resolves the same one when it creates the sale.
   $effect(() => {
-    ventasState.sellRate = latestSellRate(exchangeRatesService.records, bcrpDefaultRates.ratesByMonthKey,
+    ventasState.sellRate = latestSellRate(companyGlobalInfo.exchangeRates, bcrpDefaultRates.ratesByMonthKey,
       todayUnixDay, EXCHANGE_RATE_MAX_AGE_DAYS);
-    ventasState.spread = exchangeRateSpread(parametrosService.empresa.FlagValues);
+    ventasState.spread = exchangeRateSpread(companyGlobalInfo.company.FlagValues);
   });
 
   // A paid sale is charged in the currency of the cash-bank that collects it; an unpaid one
@@ -412,7 +410,7 @@ import {
     const selectedClient = clientesService.records.find(
       (clientRecord) => clientRecord.ID === ventasState.form.ClientID);
     const postedSale = await ventasState.postSaleOrder(
-      parametrosService.empresa.InvoiceSeries || [], selectedClient);
+      companyGlobalInfo.company.InvoiceSeries || [], selectedClient);
     if (!postedSale) { return }
 
     clientModeSelected = 0;

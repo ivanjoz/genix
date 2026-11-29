@@ -5,34 +5,11 @@ import (
 	"app/db"
 	"app/sales/types"
 	"encoding/json"
-
-	"golang.org/x/sync/errgroup"
 )
 
 // superAdminUserID is the bootstrap user, the only one who writes the global calendar (see
 // grantEveryRouteAccess in main-handlers.go).
 const superAdminUserID = int32(1)
-
-// GetCalendarEvents answers the global events (partition 0) and the company's own, each list
-// delta-synced with its own cursor.
-func GetCalendarEvents(req *core.HandlerArgs) core.HandlerResponse {
-	globalEvents, companyEvents := []types.CalendarEvent{}, []types.CalendarEvent{}
-	errGroup := errgroup.Group{}
-	errGroup.Go(func() error {
-		query := db.Query(&globalEvents)
-		query.Select().CompanyID.Equals(types.CalendarGlobalCompanyID).Delta(req.GetDeltaCursor("GlobalEvents"), int8(1))
-		return query.Exec()
-	})
-	errGroup.Go(func() error {
-		query := db.Query(&companyEvents)
-		query.Select().CompanyID.Equals(req.User.CompanyID).Delta(req.GetDeltaCursor("CompanyEvents"), int8(1))
-		return query.Exec()
-	})
-	if err := errGroup.Wait(); err != nil {
-		return req.MakeErr("Error al obtener los eventos del calendario:", err)
-	}
-	return core.MakeResponse(req, &map[string]any{"GlobalEvents": globalEvents, "CompanyEvents": companyEvents})
-}
 
 // PostCalendarEvents creates, updates or (ss = 0) deletes one event. IsGlobal targets the shared
 // partition 0, writable only by the super-admin; anyone else writes their own company's partition.

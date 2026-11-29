@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // expensesQueryLimit caps the "Todos" and "Pagados" tabs; "Pend. Pago" stays uncapped.
@@ -72,6 +74,9 @@ func daysInMonth(year int, month time.Month) int {
 // index's pinned key, so the read covers exactly the tab's statuses: a row that moved to another
 // tab comes back as a removed ID in the window Metadata.
 func GetExpenses(req *core.HandlerArgs) core.HandlerResponse {
+	if origins := req.GetQueryIntSlice("origin"); len(origins) > 0 {
+		return getExpensesByOrigin(req, origins)
+	}
 	statusFilter := int8(req.GetQueryInt("status"))
 
 	// Map the tab's status code to the concrete ss values a first sync lists.
@@ -99,6 +104,44 @@ func GetExpenses(req *core.HandlerArgs) core.HandlerResponse {
 	}
 
 	response := map[string]any{"records": &expenses}
+	return req.MakeResponse(&response)
+}
+
+// expenseOriginResponseKeys names the response key, and so the delta cursor, of each origin
+// GET.expenses?origin= syncs.
+var expenseOriginResponseKeys = map[int8]string{
+	types.ExpenseOriginScheduled:  "Scheduled",
+	types.ExpenseOriginTaxPayment: "TaxPayments",
+}
+
+// getExpensesByOrigin answers GET.expenses?origin=1,2: the whole live history (pending and paid) of
+// each origin asked for, one response key and delta cursor per origin, read in parallel. Uncapped:
+// the cash flow forecast needs every period of a schedule and every tax payment. Origin is pinned
+// by an equality, so each read runs on the (Origin, Status) delta index.
+func getExpensesByOrigin(req *core.HandlerArgs, origins []int32) core.HandlerResponse {
+	response := map[string]any{}
+	expensesByOrigin := map[int8]*[]types.Expense{}
+	for _, origin := range origins {
+		responseKey, isSyncedOrigin := expenseOriginResponseKeys[int8(origin)]
+		if !isSyncedOrigin {
+			return req.MakeErr("El origen del gasto es incorrecto:", origin)
+		}
+		expenses := &[]types.Expense{}
+		expensesByOrigin[int8(origin)], response[responseKey] = expenses, expenses
+	}
+
+	readGroup := errgroup.Group{}
+	for origin, expenses := range expensesByOrigin {
+		readGroup.Go(func() error {
+			query := db.Query(expenses)
+			query.CompanyID.Equals(req.User.CompanyID).Origin.Equals(origin).
+				Delta(req.GetDeltaCursor(expenseOriginResponseKeys[origin]), int8(1), int8(2))
+			return query.Exec()
+		})
+	}
+	if err := readGroup.Wait(); err != nil {
+		return req.MakeErr("Error al obtener los gastos:", err)
+	}
 	return req.MakeResponse(&response)
 }
 
@@ -260,7 +303,7 @@ func savePaidExpenseDocumentIn(transaction *db.Transaction, req *core.HandlerArg
 	if err := db.UpdateIn(transaction, &[]types.Expense{*stored},
 		q.SupplierID, q.ProviderSnapshotID, q.DocType, q.DocSeries, q.DocNumber, q.DocIssueDate,
 		q.TaxableAmount, q.TaxAmount, q.UntaxedAmount, q.OtherAmount, q.ExchangeRate,
-		q.AccountCode, q.SiteID, q.Updated, q.UpdatedBy, q.Status, q.Period, q.SameDayCashBankID,
+		q.AccountCode, q.Origin, q.SiteID, q.Updated, q.UpdatedBy, q.Status, q.Period, q.SameDayCashBankID,
 	); err != nil {
 		return core.Err("Error al guardar el comprobante del gasto:", err)
 	}
@@ -420,10 +463,17 @@ func schedulePeriodDates(schedule *types.ExpenseScheduled, end int16) []int16 {
 	return periods
 }
 
-func GetExpenseSchedulePeriods(req *core.HandlerArgs) core.HandlerResponse {
-	scheduleID := req.GetQueryInt("scheduleID")
-	if scheduleID == 0 {
-		return req.MakeErr("No se envió el scheduleID.")
+// PostExpenseSchedulePeriods creates the periods of a schedule that are due up to today and do not
+// exist yet. The expenses page calls it when it opens a schedule, then reads the periods from its
+// GET.expenses?origin=1 delta (refreshed by the call).
+func PostExpenseSchedulePeriods(req *core.HandlerArgs) core.HandlerResponse {
+	body := struct{ ScheduleID int32 }{}
+	if err := json.Unmarshal([]byte(*req.Body), &body); err != nil {
+		return req.MakeErr("Error al deserializar el body:", err)
+	}
+	scheduleID := body.ScheduleID
+	if scheduleID <= 0 {
+		return req.MakeErr("No se envió el gasto programado (ScheduleID).")
 	}
 
 	// The schedule's row lock serializes two loads of its periods: the second waits, then finds the
@@ -442,24 +492,7 @@ func GetExpenseSchedulePeriods(req *core.HandlerArgs) core.HandlerResponse {
 	if err != nil {
 		return req.MakeErr(err)
 	}
-
-	// The periods are read as the schedule's cache group after the commit, so the browser
-	// downloads them again only when a period was just created or has changed since.
-	heldGroups, err := core.ExtractGroupIndexCacheValues(req)
-	if err != nil {
-		return req.MakeErr(err)
-	}
-	periodGroups := []db.RecordGroup[types.Expense]{}
-	query := db.QueryIndexGroup(&periodGroups).CompanyID.Equals(req.User.CompanyID)
-	for _, heldGroup := range heldGroups {
-		query.IncludeCachedGroup(heldGroup.GroupHash, heldGroup.LastWrite)
-	}
-	query.ExpenseScheduledID.Between(scheduleID, scheduleID)
-	if err := query.Exec(); err != nil {
-		core.Log("Error querying expense schedule period group:", err)
-		return req.MakeErr("Error al obtener los periodos del gasto.")
-	}
-	return core.MakeResponse(req, &periodGroups)
+	return req.MakeResponse(map[string]any{"ScheduleID": scheduleID})
 }
 
 // materializeSchedulePeriodsIn creates the missing periods of the schedule up to today, under the

@@ -4,15 +4,19 @@ import { Env } from '#core/env.ts'
 import { closingStockSeries, isStockNewerThanFrame, type SiteProductStockSeries } from '#core/stock-closing.ts'
 import { fetchDailyProductStockFiles } from '#services/logistics/daily-product-stock.ts'
 import { fetchSaleQuantityFiles } from '#services/sales/sale-quantity.ts'
-import { CalendarEventsService } from '#services/sales/calendar-events.svelte.ts'
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
 import { ProductsService } from '#services/production/products.svelte.ts'
 import { SharedListsService } from '#services/business/shared-lists.svelte.ts'
 import { WarehousesService } from '#routes/business/branches-warehouses/branches-warehouses.svelte.ts'
 import { ProductStockSimpleService } from '#routes/logistics/products-stock/stock-movement.ts'
-import { BcrpDefaultRates, ExchangeRatesService } from '#routes/finance/exchange-rate/exchange-rate.svelte.ts'
+import { BcrpDefaultRates } from '#routes/finance/exchange-rate/exchange-rate.svelte.ts'
 import { EXCHANGE_RATE_MAX_AGE_DAYS, calendarMonthKeys, latestSellRate } from '#routes/finance/exchange-rate/exchange-rate.ts'
+import { SalesPlanningService } from '#services/sales/sales-plan.svelte.ts'
+import { saveSystemParameters, type ISystemParameter } from '#services/services/system-parameters.svelte.ts'
+import { SALES_PLAN_PULL_PARAMETER_ID, plannedDailyUnits, salesPlanPullOf } from '#core/sales-plan.ts'
 import {
 	MIN_FIT_DAYS, buildForecastSeries, unitPriceInSoles, clipWindowToFirstSale, firstSaleDayOf, forecastRowsOf, forecastWarnings, forecastWindowOf, packForecastRequest, parseForecastParams,
+	rowsPulledTowardPlan,
 	type IForecastParams, type IForecastRow, type IForecastSeries, type IForecastWarning, type IForecastWindow,
 	type IForecastWorkerAnswer,
 } from './sales-forecast.ts'
@@ -36,21 +40,26 @@ export class SalesForecastState {
 	// Raw, not a deep $state proxy: it goes to the worker, and postMessage cannot clone a Proxy.
 	window: IForecastWindow = $state.raw(forecastWindowOf(getFechaUnix(), 365))
 	series: IForecastSeries[] = $state.raw([])
+	/** The engine's rows, then bent toward the sales plan: the plan's pull needs no new fit. */
+	private engineRows: IForecastRow[] = []
 	rows: IForecastRow[] = $state.raw([])
+	/** The sales plan's pull in percent, for the whole company (system parameter, read by the cash flow too). */
+	planPull = $state({ percent: 0 })
 	warnings: IForecastWarning[] = $state.raw([])
 
 	products = new ProductsService()
 	categories = new SharedListsService([CATEGORY_LIST_ID])
 	warehouses = new WarehousesService(false)
-	calendarEvents = new CalendarEventsService(false)
 	stock = new ProductStockSimpleService()
-	// The projection in money converts dollar prices at the latest sell rate: the company's, or BCRP's
-	// for a day it did not load (the current and previous month cover the look-back).
-	exchangeRates = new ExchangeRatesService(true)
+	salesPlanning = new SalesPlanningService()
+	// The projection in money converts dollar prices at the latest sell rate: the company's
+	// (companyGlobalInfo, which also holds the calendar events and the plan's pull), or BCRP's for a
+	// day it did not load (the current and previous month cover the look-back).
 	bcrpDefaultRates = new BcrpDefaultRates()
-	sellRate = $derived(latestSellRate(this.exchangeRates.records, this.bcrpDefaultRates.ratesByMonthKey, getFechaUnix(), EXCHANGE_RATE_MAX_AGE_DAYS))
+	sellRate = $derived(latestSellRate(companyGlobalInfo.exchangeRates, this.bcrpDefaultRates.ratesByMonthKey, getFechaUnix(), EXCHANGE_RATE_MAX_AGE_DAYS))
 
 	constructor() {
+		companyGlobalInfo.fetch()
 		this.bcrpDefaultRates.load(calendarMonthKeys(new Date(), 2))
 	}
 
@@ -86,7 +95,11 @@ export class SalesForecastState {
 		try {
 			const today = getFechaUnix()
 			const window = forecastWindowOf(today, this.params.historyDays)
-			await Promise.all([this.products.fetch(), this.categories.fetch(), this.warehouses.fetch(), this.calendarEvents.fetch()])
+			await Promise.all([
+				this.products.fetch(), this.categories.fetch(), this.warehouses.fetch(), companyGlobalInfo.fetch(),
+				this.salesPlanning.fetch(),
+			])
+			this.planPull = { percent: Math.round(salesPlanPullOf(companyGlobalInfo.systemParametersMap.get(SALES_PLAN_PULL_PARAMETER_ID)) * 100) }
 			const [saleFiles, stockSeries] = await Promise.all([
 				fetchSaleQuantityFiles(window.startDay, window.lastDay),
 				this.readStockSeries(window.startDay - 1, today),
@@ -137,7 +150,7 @@ export class SalesForecastState {
 
 	/** Fits and forecasts in the worker; an answer to an older run (the user moved a slider since) is dropped. */
 	runForecast() {
-		const calendarEvents = this.calendarEvents.records.filter((event) => event.ss > 0)
+		const calendarEvents = companyGlobalInfo.calendarEvents.filter((event) => event.ss > 0)
 		if (this.series.length === 0) {
 			this.rows = []
 			this.status = 'empty'
@@ -163,13 +176,29 @@ export class SalesForecastState {
 				this.errorMessage = answer.error
 				return
 			}
-			this.rows = forecastRowsOf(this.series, answer.result,
-				(siteID, productID) => this.stockTodayBySiteProduct.get(`${siteID}_${productID}`) || 0)
+			this.engineRows = forecastRowsOf(this.series, answer.result, this.stockTodayOf)
 			this.elapsedMs = answer.result.elapsedMs
 			this.status = 'ready'
-			this.refreshWarnings()
+			this.applyPlanPull()
 		}
 		return worker
+	}
+
+	private stockTodayOf = (siteID: number, productID: number) => this.stockTodayBySiteProduct.get(`${siteID}_${productID}`) || 0
+
+	/** The engine's rows bent toward the sales plan by the current pull. */
+	private applyPlanPull() {
+		const horizon = this.engineRows[0]?.forecast.length || this.params.horizonDays
+		const plannedByProduct = plannedDailyUnits(this.salesPlanning.plans, this.salesPlanning.curvesMap, this.window.lastDay + 1, horizon)
+		const categoryIDOfProduct = (productID: number) => this.products.recordsMap.get(productID)?.CategoryIDs?.[0] || 0
+		this.rows = rowsPulledTowardPlan(this.engineRows, plannedByProduct, this.planPull.percent / 100, categoryIDOfProduct, this.stockTodayOf)
+		this.refreshWarnings()
+	}
+
+	/** Saves the pull for the whole company and bends the forecast again, without a new fit. */
+	async savePlanPull() {
+		await saveSystemParameters([{ ID: SALES_PLAN_PULL_PARAMETER_ID, Value: this.planPull.percent } as ISystemParameter])
+		if (this.status === 'ready') this.applyPlanPull()
 	}
 
 	private refreshWarnings() {
@@ -178,7 +207,7 @@ export class SalesForecastState {
 			window: this.window,
 			series: this.series,
 			rows: this.rows,
-			calendarEvents: this.calendarEvents.records.filter((event) => event.ss > 0),
+			calendarEvents: companyGlobalInfo.calendarEvents.filter((event) => event.ss > 0),
 			unsitedSaleUnits: this.unsitedSaleUnits,
 			stockConsistent: this.stockConsistent,
 			seriesName: this.seriesName,

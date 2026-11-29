@@ -153,8 +153,9 @@ func GetPublicCompanyNamesByIDs(req *core.HandlerArgs) core.HandlerResponse {
 	return req.MakeResponse(core.StaticCachedPartition(companyNames))
 }
 
-// La autorización la resuelve mainHandler con el catálogo: "GET.company-parametros" está mapeado a
-// "Mi Empresa" y a "Punto de Venta" (el POS necesita RUC y razón social para el comprobante).
+// GetEmpresaParametros answers the full company record, secrets included (FormApiKey, CulqiConfig).
+// mainHandler restricts "GET.company-parameters" to "Mi Empresa" through the access catalog; every
+// other page reads the company without its secrets from GET.company-global-info.
 func GetEmpresaParametros(req *core.HandlerArgs) core.HandlerResponse {
 	record, err := getCompanyByID(req.User.CompanyID)
 	if err != nil {

@@ -11,8 +11,9 @@
   import { tr } from '#core/store.svelte.ts'
   import { formatTime } from '#libs/helpers.ts'
   import {
-    postTaxDueCalendar, TaxDueCalendarService, type ITaxDueCalendar,
+    postTaxDueCalendar, type ITaxDueCalendar,
   } from '#services/accounting/tax-due-calendar.svelte.ts'
+  import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
   import {
     formatTaxPeriod, nextTaxPeriod, TAX_DUE_COLUMN_LABELS, TAX_DUE_COLUMNS, taxCalendarFormProblem,
   } from './tax-calendar.ts'
@@ -22,7 +23,7 @@
   // never computed: decreed non-working days move the dates.
   const ui = useUI()
   const CALENDAR_MODAL_ID = 43
-  const taxCalendar = new TaxDueCalendarService(true)
+  companyGlobalInfo.fetch()
 
   let calendarForm = $state({ Period: 0, DueDays: [], ss: 1 } as unknown as ITaxDueCalendar)
   let isStoredPeriod = $state(false)
@@ -31,7 +32,7 @@
     isStoredPeriod = !!calendar
     calendarForm = calendar
       ? { ...calendar, DueDays: [...calendar.DueDays] }
-      : { Period: nextTaxPeriod(taxCalendar.calendars), DueDays: Array(TAX_DUE_COLUMNS).fill(0), ss: 1 } as ITaxDueCalendar
+      : { Period: nextTaxPeriod(companyGlobalInfo.taxDueCalendars), DueDays: Array(TAX_DUE_COLUMNS).fill(0), ss: 1 } as ITaxDueCalendar
     ui.openModal(CALENDAR_MODAL_ID)
   }
 
@@ -44,7 +45,7 @@
     }
     showLoading(tr('Saving...|Guardando...'))
     try {
-      await postTaxDueCalendar(taxCalendar, [{ ...calendarForm, ss: isDelete ? 0 : 1 }])
+      await postTaxDueCalendar([{ ...calendarForm, ss: isDelete ? 0 : 1 }])
       ui.closeModal(CALENDAR_MODAL_ID)
     } catch (error) {
       notifyFailure(error as string)
@@ -69,7 +70,7 @@
     <Button color="green" icon="icon-[fa--plus]" name="New period|Nuevo periodo"
       label="Opens the modal to transcribe the due dates of a tax period.|Abrir el formulario para transcribir los vencimientos de un periodo tributario." onClick={() => openPeriod()} />
   </div>
-  <VTable {columns} data={taxCalendar.calendars} css="w-full" onRowClick={(calendar) => openPeriod(calendar)} />
+  <VTable {columns} data={companyGlobalInfo.taxDueCalendars} css="w-full" onRowClick={(calendar) => openPeriod(calendar)} />
 </Page>
 
 <Modal id={CALENDAR_MODAL_ID} size={7} bodyCss="px-16 py-14"

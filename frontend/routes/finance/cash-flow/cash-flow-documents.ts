@@ -1,15 +1,18 @@
 import type { FrameFileRows } from '@genix/ui/cache'
 import { periodOfDay } from '#routes/hr/payroll/payroll.ts'
 import type {
-  ICashDocumentDetail, ICashFlowCommitment, ICashFlowOldPayables, ICashFlowServerWarning, ICashFlowTaxOutlook,
+  ICashDocumentDetail, ICashFlowCommitment, ICashFlowOldPayable, ICashFlowServerWarning, ICashFlowTaxOutlook,
 } from '#services/finance/cash-flow.svelte.ts'
 import {
   igvOfGross, isMemoTaxGroup, TAX_GROUP_DETRACTION, TAX_GROUP_FREE, TAX_GROUP_NO_DOCUMENT, TAX_GROUP_RETENTION, TAX_GROUP_TAXED_18,
 } from '#core/tax-groups.ts'
-import { CASH_FLOW_LAYER_KNOWN, CURRENCY_USD, LANE_DETRACTIONS } from './cash-flow.ts'
+import {
+  CASH_FLOW_LAYER_KNOWN, CASH_FLOW_STREAM_ASSET_PAYABLE, CASH_FLOW_STREAM_MERCHANDISE_PAYABLE, CASH_FLOW_STREAM_OTHER_PAYABLE,
+  CASH_FLOW_STREAM_RECEIVABLE, CASH_FLOW_STREAM_SUPPLIES_PAYABLE, CURRENCY_USD, LANE_DETRACTIONS,
+} from './cash-flow.ts'
 
 // The cash-documents frame in the browser (plan/CASH_DOCUMENTS_FRAME_PLAN.md): every sale, expense,
-// purchase order and asset purchase, summed per day, site, Kind, tax group, currency and due offset.
+// purchase order and asset purchase, summed per day, site, Kind, purpose, tax group, currency and due offset.
 // From it come the Known layer of the open documents, the taxes of the closed periods, the bases of
 // the open ones, and the document warnings, as counts and amounts. Pure: no Svelte, no fetch.
 
@@ -25,6 +28,12 @@ export const KIND_PURCHASE_ORDER_SETTLED = 21
 export const KIND_ASSET_OPEN = 30
 export const KIND_ASSET_SETTLED = 31
 
+// Purpose: what a purchase buys (backend PurchasePurpose*); 0 on sales and asset purchases.
+export const PURPOSE_MERCHANDISE = 1
+export const PURPOSE_SUPPLIES = 2
+export const PURPOSE_OTHER = 3
+export const PURPOSE_EQUIPMENT = 4
+
 /** DueOffset of a document without a due date. */
 export const NO_DUE_DATE = 1023
 const MAX_DUE_OFFSET = 1022
@@ -32,22 +41,25 @@ const MAX_DUE_OFFSET = 1022
 export const SAME_DAY_OFFSET = 128
 /** Receivables overdue longer than this are left out: probably uncollectible, or a payment nobody recorded. */
 export const STALE_RECEIVABLE_DAYS = 90
-/** Days of the frame the page reads; older open payables come from the backend as one total. */
+/** Days of the frame the page dates one by one; older open payables are owed today as one total (oldPayablesOf). */
 export const DOCUMENT_WINDOW_DAYS = 365
 
-// The frame's columns: Keys [Date, SiteID], Rows [Kind, TaxGroup, DocumentOffset, DueOffset], Sums [Amount].
+// The frame's columns: Keys [Date, SiteID], Rows [Kind, Purpose, TaxGroup, DocumentOffset, DueOffset], Sums [Amount].
 const KEY_DATE = 0
 const KEY_SITE = 1
 const ROW_KIND = 0
-const ROW_TAX_GROUP = 1
-const ROW_DOCUMENT_OFFSET = 2
-const ROW_DUE_OFFSET = 3
+const ROW_PURPOSE = 1
+const ROW_TAX_GROUP = 2
+const ROW_DOCUMENT_OFFSET = 3
+const ROW_DUE_OFFSET = 4
 const SUM_AMOUNT = 0
 
 export interface ICashDocumentRow {
   date: number
   siteID: number
   kind: number
+  /** PURPOSE_*, 0 on sales and asset purchases. */
+  purpose: number
   taxGroup: number
   documentOffset: number
   dueOffset: number
@@ -63,7 +75,7 @@ export function cashDocumentRowsOf(files: FrameFileRows[]): ICashDocumentRow[] {
     for (let rowIndex = 0; rowIndex < kinds.length; rowIndex++) {
       rows.push({
         date: file.keys[KEY_DATE] as number, siteID: file.keys[KEY_SITE] as number, kind: kinds[rowIndex],
-        taxGroup: (file.rows[ROW_TAX_GROUP] as number[])[rowIndex], documentOffset: (file.rows[ROW_DOCUMENT_OFFSET] as number[])[rowIndex],
+        purpose: (file.rows[ROW_PURPOSE] as number[])[rowIndex], taxGroup: (file.rows[ROW_TAX_GROUP] as number[])[rowIndex], documentOffset: (file.rows[ROW_DOCUMENT_OFFSET] as number[])[rowIndex],
         dueOffset: (file.rows[ROW_DUE_OFFSET] as number[])[rowIndex], amount: (file.sums[SUM_AMOUNT] as number[])[rowIndex],
       })
     }
@@ -106,9 +118,24 @@ export const rowAmountLocal = (row: ICashDocumentRow, sellRateOfDay: (day: numbe
 
 // ── Known layer ──
 
-const STREAM_OF_OPEN_KIND: Record<number, number> = {
-  [KIND_SALE_OPEN]: 1, [KIND_PURCHASE_ORDER_OPEN]: 2, [KIND_EXPENSE_OPEN]: 3, [KIND_SCHEDULED_EXPENSE_OPEN]: 3, [KIND_ASSET_OPEN]: 4,
+const STREAM_OF_PURPOSE: Record<number, number> = {
+  [PURPOSE_MERCHANDISE]: CASH_FLOW_STREAM_MERCHANDISE_PAYABLE, [PURPOSE_SUPPLIES]: CASH_FLOW_STREAM_SUPPLIES_PAYABLE,
+  [PURPOSE_OTHER]: CASH_FLOW_STREAM_OTHER_PAYABLE, [PURPOSE_EQUIPMENT]: CASH_FLOW_STREAM_ASSET_PAYABLE,
 }
+const STREAM_RECURRING_BILLS = 5
+
+/**
+ * The row an open frame row (or an old payable) lands on, 0 for a settled one. A purchase order or an
+ * expense goes by what it buys; a recurring bill's pending period joins the schedule's future ones.
+ */
+export function streamOfOpenRow(kind: number, purpose: number): number {
+  if (kind === KIND_SALE_OPEN) return CASH_FLOW_STREAM_RECEIVABLE
+  if (kind === KIND_ASSET_OPEN) return CASH_FLOW_STREAM_ASSET_PAYABLE
+  if (kind === KIND_SCHEDULED_EXPENSE_OPEN) return STREAM_RECURRING_BILLS
+  if (kind === KIND_PURCHASE_ORDER_OPEN || kind === KIND_EXPENSE_OPEN) return STREAM_OF_PURPOSE[purpose] || CASH_FLOW_STREAM_OTHER_PAYABLE
+  return 0
+}
+
 const LABEL_OF_OPEN_KIND: Record<number, string> = {
   [KIND_SALE_OPEN]: 'Unpaid sales|Ventas por cobrar', [KIND_PURCHASE_ORDER_OPEN]: 'Unpaid purchase orders|Órdenes de compra por pagar',
   [KIND_EXPENSE_OPEN]: 'Pending expenses|Gastos pendientes', [KIND_SCHEDULED_EXPENSE_OPEN]: 'Pending recurring bills|Gastos programados pendientes',
@@ -139,8 +166,7 @@ export function knownDocuments(rows: ICashDocumentRow[], today: number, sellRate
   const commitmentByKey = new Map<string, ICashFlowCommitment>()
   const warningRecords = new Map<string, IDocumentWarningRecord[]>()
   for (const row of rows) {
-    const stream = STREAM_OF_OPEN_KIND[row.kind]
-    if (!stream || row.amount === 0) continue
+    if (!streamOfOpenRow(row.kind, row.purpose) || row.amount === 0) continue
     const dueDate = dueDateOf(row)
     const expectedDate = dueDate || row.date
     const record = { date: row.date, siteID: row.siteID, amountLocal: rowAmountLocal(row, sellRateOfDay) }
@@ -165,17 +191,18 @@ export function knownDocuments(rows: ICashDocumentRow[], today: number, sellRate
   return { commitments: [...commitmentByKey.values()].filter((commitment) => commitment.Amount !== 0), warningRecords }
 }
 
-/** The commitment of an open row's document day, due offset and currency in a lane. */
+/** The commitment of an open row's Kind, purpose, document day, due offset and currency in a lane. */
 function knownCommitmentOf(commitmentByKey: Map<string, ICashFlowCommitment>, row: ICashDocumentRow, siteID: number,
   expectedDate: number, dueDate: number, today: number): ICashFlowCommitment {
   const currencyType = row.documentOffset > 0 ? CURRENCY_USD : 1
-  const key = `${row.kind}_${siteID}_${row.date}_${row.dueOffset}_${currencyType}`
+  const key = `${row.kind}_${row.purpose}_${siteID}_${row.date}_${row.dueOffset}_${currencyType}`
   let commitment = commitmentByKey.get(key)
   if (!commitment) {
     commitment = {
-      Stream: STREAM_OF_OPEN_KIND[row.kind], Layer: CASH_FLOW_LAYER_KNOWN, SiteID: siteID, SourceID: 0,
+      Stream: streamOfOpenRow(row.kind, row.purpose), Layer: CASH_FLOW_LAYER_KNOWN, SiteID: siteID, SourceID: 0,
       Label: siteID === LANE_DETRACTIONS ? DETRACTIONS_LABEL : LABEL_OF_OPEN_KIND[row.kind],
-      Date: Math.max(expectedDate, today), DueDate: dueDate, DocumentDate: row.date, Kind: row.kind, Amount: 0, CurrencyType: currencyType,
+      Date: Math.max(expectedDate, today), DueDate: dueDate, DocumentDate: row.date, Kind: row.kind, Purpose: row.purpose,
+      Amount: 0, CurrencyType: currencyType,
     }
     commitmentByKey.set(key, commitment)
   }
@@ -191,15 +218,19 @@ function moveToDetractionsLane(commitmentByKey: Map<string, ICashFlowCommitment>
   knownCommitmentOf(commitmentByKey, row, LANE_DETRACTIONS, expectedDate, dueDate, today).Amount += row.amount
 }
 
-/** The open payables older than the window, owed today (payables-before-window). */
-export function oldPayableCommitments(oldPayables: ICashFlowOldPayables, today: number): ICashFlowCommitment[] {
+/**
+ * The open payables older than the window, owed today (payables-before-window), each on the row of
+ * its Kind and Purpose. Their DocumentDate is the window's start, the latest they can be dated: it
+ * marks them overdue.
+ */
+export function oldPayableCommitments(oldPayables: ICashFlowOldPayable[], today: number): ICashFlowCommitment[] {
   const label = 'Payables older than a year|Cuentas por pagar de más de un año'
-  return [[oldPayables.Local, 1], [oldPayables.Dollars, CURRENCY_USD]]
+  return oldPayables.flatMap((oldPayable) => [[oldPayable.Local, 1], [oldPayable.Dollars, CURRENCY_USD]]
     .filter(([amount]) => amount > 0)
     .map(([amount, currencyType]) => ({
-      Stream: 3, Layer: CASH_FLOW_LAYER_KNOWN, SiteID: 0, SourceID: 0, Label: label, Date: today, DueDate: 0,
-      Amount: -amount, CurrencyType: currencyType,
-    }))
+      Stream: streamOfOpenRow(oldPayable.Kind, oldPayable.Purpose), Layer: CASH_FLOW_LAYER_KNOWN, SiteID: 0, SourceID: 0, Label: label,
+      Date: today, DueDate: 0, DocumentDate: today - DOCUMENT_WINDOW_DAYS, Amount: -amount, CurrencyType: currencyType,
+    })))
 }
 
 // ── Taxes ──
@@ -387,27 +418,32 @@ export function clientCreditDaysWarning(debtFiles: FrameFileRows[], clientByID: 
 
 // ── Drill-down ──
 
-/** A drill-down item that stands for frame rows: its Kind, document day and due date. */
-export interface IDocumentItem { kind?: number, documentDate?: number, dueDate: number }
+/** A drill-down item that stands for frame rows: its Kind, purpose, document day and due date. */
+export interface IDocumentItem { kind?: number, purpose?: number, documentDate?: number, dueDate: number }
 
-/** The document dates to ask GET.cash-documents-day for, per open Kind, from a cell's items. */
-export function drilldownDatesByKind(items: IDocumentItem[]): Map<number, number[]> {
-  const datesByKind = new Map<number, Set<number>>()
+/** One GET.cash-documents-day call of a drill-down: an open Kind and purpose, and its document dates. */
+export interface IDrilldownSelection { kind: number, purpose: number, dates: number[] }
+
+/** The calls a cell's items need: one per open Kind and purpose, with the document dates to ask for. */
+export function drilldownSelections(items: IDocumentItem[]): IDrilldownSelection[] {
+  const selectionByKey = new Map<string, { kind: number, purpose: number, dates: Set<number> }>()
   for (const item of items) {
     if (!item.kind || !item.documentDate) continue
-    const dates = datesByKind.get(item.kind) || new Set<number>()
-    dates.add(item.documentDate)
-    datesByKind.set(item.kind, dates)
+    const purpose = item.purpose || 0
+    const key = `${item.kind}_${purpose}`
+    const selection = selectionByKey.get(key) || { kind: item.kind, purpose, dates: new Set<number>() }
+    selection.dates.add(item.documentDate)
+    selectionByKey.set(key, selection)
   }
-  return new Map([...datesByKind].map(([kind, dates]) => [kind, [...dates].sort((left, right) => left - right)]))
+  return [...selectionByKey.values()].map((selection) => ({ ...selection, dates: [...selection.dates].sort((left, right) => left - right) }))
 }
 
 /**
- * The documents behind a cell's items of one Kind: those whose document day and due offset match an
- * item's, since the backend answers every open document of those days, wherever its cash lands.
+ * The documents behind a cell's items of one Kind and purpose: those whose document day and due offset
+ * match an item's, since the backend answers every open document of those days, wherever its cash lands.
  */
-export function documentsOfItems(items: IDocumentItem[], kind: number, documents: ICashDocumentDetail[]): ICashDocumentDetail[] {
-  const itemKeys = new Set(items.filter((item) => item.kind === kind && item.documentDate)
+export function documentsOfItems(items: IDocumentItem[], selection: IDrilldownSelection, documents: ICashDocumentDetail[]): ICashDocumentDetail[] {
+  const itemKeys = new Set(items.filter((item) => item.kind === selection.kind && (item.purpose || 0) === selection.purpose && item.documentDate)
     .map((item) => `${item.documentDate}_${dueOffsetOf(item.documentDate as number, item.dueDate)}`))
   return documents.filter((document) => itemKeys.has(`${document.Date}_${dueOffsetOf(document.Date, document.DueDate)}`))
 }

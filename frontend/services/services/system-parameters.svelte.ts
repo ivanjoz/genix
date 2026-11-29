@@ -1,4 +1,6 @@
-import { GetHandler, POST } from '#libs/ui-runtime.svelte.ts';
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
+
+// The company's system parameters: read from GET.company-global-info (companyGlobalInfo.systemParameters).
 
 export interface ISystemParameter {
 	ID: number;
@@ -9,33 +11,6 @@ export interface ISystemParameter {
 	UpdatedBy: number;
 }
 
-export const saveSystemParameters = (records: ISystemParameter[]) => {
-	return POST({
-		route: "system-parameters",
-		data: records,
-		refreshRoutes: ["system-parameters"]
-	});
-}
-
-export class SystemParametersService extends GetHandler {
-	route = "system-parameters"
-	useCache = { min: 2, ver: 2 }
-
-	records = $state([] as ISystemParameter[])
-	recordsMap = $state(new Map<number, ISystemParameter>())
-
-	handler(result: ISystemParameter[]): void {
-		this.records = result;
-		const newMap = new Map();
-		for (const rec of result) {
-			newMap.set(rec.ID, rec);
-		}
-		this.recordsMap = newMap;
-		console.log("result getted:", result)
-	}
-
-	constructor() {
-		super();
-		this.fetch();
-	}
-}
+/** Saves the parameters and brings back the delta of `company-global-info`. */
+export const saveSystemParameters = (records: ISystemParameter[]) =>
+	companyGlobalInfo.writeAndSync('system-parameters', records)

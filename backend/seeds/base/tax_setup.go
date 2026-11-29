@@ -91,7 +91,7 @@ func seedCompanyTaxSetup(run *runner.Run) error {
 		return nil
 	}
 	company.TaxRegime, company.IncomeTaxPrepaymentRate = configTypes.TaxRegimeGeneral, 150
-	if err := runner.CallAs(run.UserToken, "POST.company-parametros", config.PostEmpresaParametros, nil, company, nil); err != nil {
+	if err := runner.CallAs(run.UserToken, "POST.company-parameters", config.PostEmpresaParametros, nil, company, nil); err != nil {
 		return err
 	}
 	core.Log("Seed:: régimen tributario", "régimen", company.TaxRegime, "pago a cuenta bp", company.IncomeTaxPrepaymentRate)

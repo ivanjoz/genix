@@ -8,18 +8,6 @@ import (
 	"encoding/json"
 )
 
-// GetTaxDueCalendar syncs SUNAT's monthly due-date schedule. Every company reads it (the cash flow
-// forecast dates its taxes with it); only the SaaS company writes.
-func GetTaxDueCalendar(req *core.HandlerArgs) core.HandlerResponse {
-	calendars := []types.TaxDueCalendar{}
-	query := db.Query(&calendars)
-	query.Select().CountryID.Equals(hr.CountryIDPeru).Delta(req.GetDeltaCursor(""))
-	if err := query.Exec(); err != nil {
-		return req.MakeErr("Error al obtener el calendario tributario:", err)
-	}
-	return core.MakeResponse(req, &calendars)
-}
-
 // PostTaxDueCalendar saves the schedules of one or more periods (SaaS only, see saasOnlyRoutes).
 // The period is the key, so a period saved again is overwritten; Status 0 deletes it.
 func PostTaxDueCalendar(req *core.HandlerArgs) core.HandlerResponse {

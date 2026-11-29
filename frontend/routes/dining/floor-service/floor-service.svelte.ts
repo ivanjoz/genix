@@ -1,8 +1,8 @@
-import { EmpresaParametrosService } from '#routes/company/configuration/empresas.svelte.ts'
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
 import {
   CURRENCY_PEN, EXCHANGE_RATE_MAX_AGE_DAYS, calendarMonthKeys, effectiveExchangeRate, latestSellRate,
 } from '#routes/finance/exchange-rate/exchange-rate.ts'
-import { BcrpDefaultRates, ExchangeRatesService } from '#routes/finance/exchange-rate/exchange-rate.svelte.ts'
+import { BcrpDefaultRates } from '#routes/finance/exchange-rate/exchange-rate.svelte.ts'
 import { ProductStockSimpleService } from '#routes/logistics/products-stock/stock-movement.ts'
 import { exchangeRateSpread } from '#routes/sales/sale_order_create/sale_order.ts'
 import { GET, POST } from '#libs/ui-runtime.svelte.ts'
@@ -25,14 +25,13 @@ export class RoundDraftState {
 // (latest sell rate, own or BCRP, plus the company's spread).
 export class DiningMenuSources {
   stockService = new ProductStockSimpleService(true)
-  exchangeRatesService = new ExchangeRatesService(true)
-  companyService = new EmpresaParametrosService()
   bcrpDefaultRates = new BcrpDefaultRates()
   penRate = $derived(effectiveExchangeRate(
-    latestSellRate(this.exchangeRatesService.records, this.bcrpDefaultRates.ratesByMonthKey, todayUnixDay(), EXCHANGE_RATE_MAX_AGE_DAYS),
-    exchangeRateSpread(this.companyService.empresa.FlagValues), CURRENCY_PEN))
+    latestSellRate(companyGlobalInfo.exchangeRates, this.bcrpDefaultRates.ratesByMonthKey, todayUnixDay(), EXCHANGE_RATE_MAX_AGE_DAYS),
+    exchangeRateSpread(companyGlobalInfo.company.FlagValues), CURRENCY_PEN))
 
   constructor() {
+    companyGlobalInfo.fetch()
     this.bcrpDefaultRates.load(calendarMonthKeys(new Date(), 2))
   }
 }

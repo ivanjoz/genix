@@ -19,7 +19,7 @@
   import {
     buildCashFlowGrid, CASH_FLOW_HORIZON_DAYS, CASH_FLOW_LAYER_NAMES, CASH_FLOW_STREAMS, CASH_FLOW_YEAR_DAYS, cashBanksByLane,
     CASH_BANK_TYPE_DETRACTIONS, cashFlowLanes, detractionsOpeningOf, firstNegativeDay, LANE_DETRACTIONS, LANE_TOTAL, monthlyGrid,
-    payTaxesFromDetractions, PLANNED_STREAM_ID, type ICashFlowCell, type ICashFlowGrid, type ICashFlowRow,
+    payTaxesFromDetractions, type ICashFlowCell, type ICashFlowGrid, type ICashFlowRow,
   } from './cash-flow.ts'
   import { pageWarnings, rankWarnings, usesDollars } from './cash-flow-warnings.ts'
 
@@ -62,20 +62,20 @@
   const negativeDay = $derived(firstNegativeDay(grid))
   const columnTitle = (day: number) => isMonthly ? formatPeriod(periodOfDay(day)) : formatTime(day, 'd-m-Y') as string
 
-  const warnings = $derived(rankWarnings([...cashFlow.serverWarnings, ...cashFlow.documentWarnings, ...cashFlow.forecastWarnings, ...pageWarnings({
+  const warnings = $derived(rankWarnings([...cashFlow.ruleWarnings, ...cashFlow.documentWarnings, ...cashFlow.forecastWarnings, ...pageWarnings({
     cashBanks: laneCashBanks, entries: cashFlow.entriesService.records, today: cashFlow.today,
     usdSellRate: cashFlow.usdSellRate,
     usesDollars: usesDollars([...cashFlow.commitments, ...cashFlow.cashBanksService.Cajas].map((record) => record.CurrencyType)),
   })]))
   const highWarningsCount = $derived(warnings.filter((warning) => warning.severity === 'high').length)
 
-  const streamName = (streamID: number) => streamID === PLANNED_STREAM_ID
-    ? 'Planned|Planificado' : CASH_FLOW_STREAMS.find((stream) => stream.id === streamID)?.name || ''
+  const streamName = (streamID: number) => CASH_FLOW_STREAMS.find((stream) => stream.id === streamID)?.name || ''
 
-  // A cell's frame items stand for documents: they are swapped for them once loaded.
-  const openDrilldown = async (row: ICashFlowRow, dayIndex: number) => {
-    const items = row.cells[dayIndex].items
-    const opened = { title: `${tr(streamName(row.streamID))} · ${columnTitle(grid.days[dayIndex])}`, items, isLoading: true }
+  // A cell's frame items stand for documents: they are swapped for them once loaded. day is null for
+  // the overdue column.
+  const openDrilldown = async (row: ICashFlowRow, cell: ICashFlowCell, day: number | null) => {
+    const items = cell.items
+    const opened = { title: `${tr(streamName(row.streamID))} · ${day === null ? tr('Overdue|Atrasado') : columnTitle(day)}`, items, isLoading: true }
     drilldown = opened
     ui.openSideLayer(DRILLDOWN_LAYER_ID)
     try {

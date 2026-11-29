@@ -184,7 +184,7 @@ Legend: ✅ done · 🟡 partial / in progress · ⬜ not started
 - ✅ Cash & bank registers (income/expense, reconciliation / cuadre)
 - ✅ Cash-bank movements report
 - ✅ Expenses (one-time + recurring scheduled, partial payments)
-- 🟡 **Projected cash flow** — sales-projection groundwork exists (Sales Planning); the cash-flow projection report itself is **not yet built** (report tab is a placeholder). *This is a headline product goal still to be delivered.*
+- 🟡 **Projected cash flow** — sales-projection groundwork exists (Sales Plan); the cash-flow projection report itself is **not yet built**. *This is a headline product goal still to be delivered.*
 
 ### E-commerce
 - ✅ WYSIWYG website/storefront builder (sections, templates, AST engine, mobile preview)

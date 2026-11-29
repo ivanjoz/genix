@@ -43,8 +43,8 @@ describe('buildCashFlowGrid', () => {
 
   it('folds the days by month, closing at each month\'s last day', () => {
     // UnixDay 20026 is 2024-10-30: two days of October, then November.
-    const daily = buildCashFlowGrid({ commitments: [commitment({ Date: 20026, Amount: 100 }), commitment({ Date: 20027, Amount: 50 }),
-      commitment({ Date: 20028, Amount: -30 })], entries: [], cashBanks: [], lane: LANE_TOTAL, today: 20026, horizonDays: 4, usdSellRate: 1000 })
+    const daily = buildCashFlowGrid({ commitments: [commitment({ Date: 20026, DueDate: 20026, Amount: 100 }),
+      commitment({ Date: 20027, DueDate: 20027, Amount: 50 }), commitment({ Date: 20028, DueDate: 20028, Amount: -30 })], entries: [], cashBanks: [], lane: LANE_TOTAL, today: 20026, horizonDays: 4, usdSellRate: 1000 })
     const monthly = monthlyGrid(daily)
     expect(monthly.days).toEqual([20026, 20028])
     expect(monthly.rows[0].cells.map((cell) => cell.amount)).toEqual([150, -30])
@@ -57,6 +57,22 @@ describe('buildCashFlowGrid', () => {
     expect(siteGrid.closing).toEqual([15000, 15000, 15000])
     const companyGrid = buildCashFlowGrid({ commitments, entries, cashBanks, lane: LANE_COMPANY, today: TODAY, horizonDays: 3, usdSellRate: 3700 })
     expect(companyGrid.closing).toEqual([3700, 1700, 1330])
+  })
+
+  it('settles the overdue before today\'s flows, in its own column', () => {
+    const grid = buildCashFlowGrid({
+      commitments: [
+        commitment({ Stream: 1, Date: TODAY, DueDate: TODAY - 5, Amount: 300 }), // receivable due 5 days ago
+        commitment({ Stream: 3, Date: TODAY, DueDate: 0, DocumentDate: TODAY - 2, Amount: -800 }), // bill without due date
+        commitment({ Stream: 3, Date: TODAY, DueDate: TODAY, Amount: -100 }), // due today: not overdue
+      ],
+      entries: [], cashBanks: [{ SiteID: 1, CurrencyType: 1, CurrentAmount: 1000 }], lane: LANE_TOTAL, today: TODAY, horizonDays: 2, usdSellRate: 1000,
+    })
+    expect(grid.rows.map((row) => [row.streamID, row.overdue.amount, row.cells[0].amount, row.total])).toEqual([[1, 300, 0, 300], [3, -800, -100, -900]])
+    expect(grid.afterOverdue).toBe(500)
+    expect(grid.closing).toEqual([400, 400])
+    // The monthly view keeps the overdue column.
+    expect(monthlyGrid(grid).rows[1].overdue.amount).toBe(-800)
   })
 
   it('finds the first day below zero', () => {

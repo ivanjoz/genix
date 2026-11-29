@@ -74,11 +74,16 @@ func (payroll *demoPayroll) runPayrollStep(dayStart time.Time) error {
 	}
 
 	if runner.IsMonthDay(dayStart, 31) {
-		return payroll.settleRun(period, true)
+		err = payroll.settleRun(period, true)
 	} else if day == payroll.lastDay {
-		return payroll.settleRun(period, false)
+		err = payroll.settleRun(period, false)
 	}
-	return nil
+	if err != nil || day != payroll.lastDay {
+		return err
+	}
+	// The seed calls the HR handlers bare, so no write recalculated the payroll cash projection the
+	// cash flow reads: it is calculated once, on the last day, over everything the seed wrote.
+	return hrModule.RecalculatePayrollCashProjection(payroll.seedRun.UserToken.CompanyID)
 }
 
 // setup writes what the company has before the first day: the staff (unless the company already

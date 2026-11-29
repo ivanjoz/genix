@@ -1,7 +1,8 @@
-import { GetHandler } from '#libs/ui-runtime.svelte.ts'
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
 
 // Mirrors backend/accounting/types/tax_due_calendar.go. SUNAT's monthly due-date schedule, shared
 // by every company of the country; only the SaaS company writes it (System → Calendario Tributario).
+// Read from GET.company-global-info (companyGlobalInfo.taxDueCalendars, newest period first).
 
 export interface ITaxDueCalendar {
   /** YYMM of the tax period declared (not of the month it falls due in). */
@@ -12,26 +13,6 @@ export interface ITaxDueCalendar {
   upd: number
 }
 
-/** The schedule, newest period first (`tax-due-calendar`), keyed by its period. */
-export class TaxDueCalendarService extends GetHandler {
-  route = 'tax-due-calendar'
-  useCache = { min: 60, ver: 1 }
-  keyID = 'Period'
-
-  calendars: ITaxDueCalendar[] = $state([])
-
-  handler(result: ITaxDueCalendar[]): void {
-    this.calendars = (result || [])
-      .filter((calendar) => calendar.ss > 0)
-      .sort((left, right) => right.Period - left.Period)
-  }
-
-  constructor(init = false) {
-    super()
-    if (init) this.fetch()
-  }
-}
-
-// The write brings back the delta of `tax-due-calendar` (GetHandler.writeAndSync).
-export const postTaxDueCalendar = (service: TaxDueCalendarService, calendars: ITaxDueCalendar[]): Promise<ITaxDueCalendar[]> =>
-  service.writeAndSync('tax-due-calendar', calendars)
+/** Saves the schedules and brings back the delta of `company-global-info`. */
+export const postTaxDueCalendar = (calendars: ITaxDueCalendar[]): Promise<ITaxDueCalendar[]> =>
+  companyGlobalInfo.writeAndSync('tax-due-calendar', calendars)

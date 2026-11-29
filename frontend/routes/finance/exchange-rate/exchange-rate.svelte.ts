@@ -1,5 +1,5 @@
 import { getBcrpRateRange } from '@ivanjoz/public-business-data'
-import { GetHandler } from '#libs/ui-runtime.svelte.ts'
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
 import {
 	calendarDateRange,
 	groupPublishedRatesByMonth,
@@ -8,25 +8,11 @@ import {
 } from './exchange-rate'
 
 /**
- * One record per month, keyed by its YYMM id, so the delta cache holds at most twelve rows
- * per year and a day edited today re-sends only its month.
+ * Saves months of rates (one record per month, keyed by its YYMM id) and brings back the delta of
+ * `company-global-info`, where the rates are read from (companyGlobalInfo.exchangeRates).
  */
-export class ExchangeRatesService extends GetHandler<IExchangeRate> {
-	route = 'exchange-rates'
-	useCache = { min: 5, ver: 1 }
-	inferRemoveFromStatus = true
-
-	constructor(init: boolean = false) {
-		super()
-		if (init) this.fetch()
-	}
-
-	handler(result: IExchangeRate[]): void {
-		this.records = []
-		this.recordsMap = new Map()
-		this.addSavedRecords(...(result || []))
-	}
-}
+export const saveExchangeRates = (records: IExchangeRate[]): Promise<unknown> =>
+	companyGlobalInfo.writeAndSync('exchange-rates', records)
 
 /**
  * The BCRP interbank series behind the default rates of the calendar. It is public data on

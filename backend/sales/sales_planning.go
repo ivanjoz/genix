@@ -5,21 +5,31 @@ import (
 	"app/db"
 	"app/sales/types"
 	"encoding/json"
+
+	"golang.org/x/sync/errgroup"
 )
 
+// GetSalesPlanning answers the sales plans and the seasonality curves they are spread with: every
+// page that reads one reads the other. Each table is delta-synced with its own cursor, read in
+// parallel. Delta() keeps only active rows on a first sync and every status afterwards, so the
+// client can evict deleted ones.
 func GetSalesPlanning(req *core.HandlerArgs) core.HandlerResponse {
-	records := []types.SalesPlanning{}
-
-	// Delta() keeps only active rows on a first sync and fans out over both statuses afterwards, so
-	// the client can evict deleted ones — it replaces the per-status loop this handler used to run.
-	query := db.Query(&records)
-	query.CompanyID.Equals(req.User.CompanyID).Delta(req.GetDeltaCursor(), 1)
-
-	if err := query.Exec(); err != nil {
+	salesPlanning, seasonalityCurves := []types.SalesPlanning{}, []types.SeasonalityCurve{}
+	readGroup := errgroup.Group{}
+	readGroup.Go(func() error {
+		query := db.Query(&salesPlanning)
+		query.CompanyID.Equals(req.User.CompanyID).Delta(req.GetDeltaCursor("SalesPlanning"), 1)
+		return query.Exec()
+	})
+	readGroup.Go(func() error {
+		query := db.Query(&seasonalityCurves)
+		query.CompanyID.Equals(req.User.CompanyID).Delta(req.GetDeltaCursor("SeasonalityCurves"), 1)
+		return query.Exec()
+	})
+	if err := readGroup.Wait(); err != nil {
 		return req.MakeErr("Error al obtener la planificación de ventas:", err)
 	}
-
-	return req.MakeResponse(records)
+	return core.MakeResponse(req, &map[string]any{"SalesPlanning": salesPlanning, "SeasonalityCurves": seasonalityCurves})
 }
 
 func PostSalesPlanning(req *core.HandlerArgs) core.HandlerResponse {
@@ -64,21 +74,6 @@ func PostSalesPlanning(req *core.HandlerArgs) core.HandlerResponse {
 	}
 
 	return req.MakeResponse(payload)
-}
-
-func GetSeasonalityCurve(req *core.HandlerArgs) core.HandlerResponse {
-	records := []types.SeasonalityCurve{}
-
-	// Delta() keeps only active rows on a first sync and fans out over both statuses afterwards, so
-	// the client can evict deleted ones — it replaces the per-status loop this handler used to run.
-	query := db.Query(&records)
-	query.CompanyID.Equals(req.User.CompanyID).Delta(req.GetDeltaCursor(), 1)
-
-	if err := query.Exec(); err != nil {
-		return req.MakeErr("Error al obtener las curvas de estacionalidad:", err)
-	}
-
-	return req.MakeResponse(records)
 }
 
 func PostSeasonalityCurve(req *core.HandlerArgs) core.HandlerResponse {

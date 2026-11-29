@@ -7,22 +7,6 @@ import (
 	"encoding/json"
 )
 
-func GetSystemParameters(req *core.HandlerArgs) core.HandlerResponse {
-	companyID := req.User.CompanyID
-	records := []types.SystemParameters{}
-	q := db.Query(&records)
-	// No status to filter here, so Delta() constrains nothing but the watermark.
-	q.CompanyID.Equals(companyID).Delta(req.GetDeltaCursor())
-
-	if err := q.Exec(); err != nil {
-		return req.MakeErr("Error al obtener los parámetros del sistema.", err)
-	}
-
-	core.Print(records)
-
-	return core.MakeResponse(req, &records)
-}
-
 func PostSystemParameters(req *core.HandlerArgs) core.HandlerResponse {
 	companyID := req.User.CompanyID
 

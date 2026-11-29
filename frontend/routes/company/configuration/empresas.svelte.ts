@@ -50,12 +50,17 @@ export interface ICompany {
   IncomeTaxPrepaymentRate: number
   IsGoodTaxpayer: boolean
   NrusCategory: number
+  /** SUnixTime the company registered: the cash flow reads its documents from that day on. */
+  Created: number
   ss: number
   upd: number
 }
 
+// The full company record, secrets included (FormApiKey, CulqiConfig): only the "Mi Empresa" page
+// reads it (GET.company-parameters is restricted to it). Every other page reads the company without
+// its secrets from companyGlobalInfo (#services/config/company-global-info.svelte.ts).
 export class EmpresaParametrosService extends GetHandler {
-    route = "company-parametros"
+    route = "company-parameters"
     // ver 2: the record gained InvoiceSeries. A copy cached before that field existed
     // would show a company with no series while the server has six, which reads as
     // configuration having been lost.
@@ -102,8 +107,8 @@ export const postEmpresaParametros = (data: ICompany) => {
     // Saves on this route go through this one call, so this is the only place that cannot be
     // bypassed by saving from the parameters form instead of the flags one.
     data: { ...data, FlagValues: storedCompanyFlagValues(data.FlagValues) },
-    route: "company-parametros",
-    refreshRoutes: ["company-parametros"]
+    route: "company-parameters",
+    refreshRoutes: ["company-parameters", "company-global-info"]
   })
 }
 

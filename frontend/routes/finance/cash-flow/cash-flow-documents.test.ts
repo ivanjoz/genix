@@ -4,8 +4,9 @@ import { igvOfGross, TAX_GROUP_DETRACTION, TAX_GROUP_FREE, TAX_GROUP_RETENTION }
 import { LANE_DETRACTIONS } from './cash-flow.ts'
 import {
   cashDocumentRowsOf, clientCreditDaysWarning, closedPeriodTaxes, closedTaxCommitments, documentsOfItems, documentWarnings,
-  drilldownDatesByKind, dueOffsetOf, knownDocuments, NO_DUE_DATE, oldPayableCommitments, rowAmountLocal,
-  salesTaxRatioOf, scanWarningRecords, sellRateLookup, taxPeriodBases, type ICashDocumentRow, type ITaxPeriodBase,
+  drilldownSelections, dueOffsetOf, knownDocuments, NO_DUE_DATE, oldPayableCommitments, PURPOSE_EQUIPMENT, PURPOSE_MERCHANDISE,
+  PURPOSE_OTHER, PURPOSE_SUPPLIES, rowAmountLocal, salesTaxRatioOf, scanWarningRecords, sellRateLookup, streamOfOpenRow, taxPeriodBases,
+  type ICashDocumentRow, type ITaxPeriodBase,
 } from './cash-flow-documents.ts'
 
 // UnixDay 20026 is 2024-10-30.
@@ -13,14 +14,14 @@ const TODAY = 20026
 const ONE_TO_ONE = () => 1000
 
 const row = (overrides: Partial<ICashDocumentRow>): ICashDocumentRow =>
-  ({ date: TODAY - 5, siteID: 1, kind: 1, taxGroup: 1, documentOffset: 0, dueOffset: 0, amount: 1000, ...overrides })
+  ({ date: TODAY - 5, siteID: 1, kind: 1, purpose: 0, taxGroup: 1, documentOffset: 0, dueOffset: 0, amount: 1000, ...overrides })
 
 describe('cashDocumentRowsOf', () => {
-  it('flattens the files: Keys [Date, SiteID], Rows [Kind, TaxGroup, DocumentOffset, DueOffset], Sums [Amount]', () => {
-    const file = { keys: [TODAY, 2], rows: [[1, 10], [1, 6], [0, 130], [30, NO_DUE_DATE]], sums: [[500, 700]] } as unknown as FrameFileRows
+  it('flattens the files: Keys [Date, SiteID], Rows [Kind, Purpose, TaxGroup, DocumentOffset, DueOffset], Sums [Amount]', () => {
+    const file = { keys: [TODAY, 2], rows: [[1, 10], [0, 3], [1, 6], [0, 130], [30, NO_DUE_DATE]], sums: [[500, 700]] } as unknown as FrameFileRows
     expect(cashDocumentRowsOf([file])).toEqual([
-      { date: TODAY, siteID: 2, kind: 1, taxGroup: 1, documentOffset: 0, dueOffset: 30, amount: 500 },
-      { date: TODAY, siteID: 2, kind: 10, taxGroup: 6, documentOffset: 130, dueOffset: NO_DUE_DATE, amount: 700 },
+      { date: TODAY, siteID: 2, kind: 1, purpose: 0, taxGroup: 1, documentOffset: 0, dueOffset: 30, amount: 500 },
+      { date: TODAY, siteID: 2, kind: 10, purpose: 3, taxGroup: 6, documentOffset: 130, dueOffset: NO_DUE_DATE, amount: 700 },
     ])
   })
 })
@@ -48,11 +49,13 @@ describe('knownDocuments', () => {
       row({ kind: 2, amount: 9000 }), // settled: nothing to move
       row({ dueOffset: NO_DUE_DATE, amount: 300 }), // no due date: its own date, past → today
       row({ date: TODAY - 200, dueOffset: 0, amount: 70 }), // stale
-      row({ kind: 20, dueOffset: 2, amount: 400 }), // a purchase order overdue
+      row({ kind: 20, purpose: PURPOSE_MERCHANDISE, dueOffset: 2, amount: 400 }), // a purchase order of merchandise, overdue
+      row({ kind: 20, purpose: PURPOSE_SUPPLIES, dueOffset: 2, amount: 60 }), // the same order's supplies
+      row({ kind: 10, purpose: PURPOSE_EQUIPMENT, dueOffset: 9, amount: 80 }), // equipment bought as an expense
       row({ kind: 30, dueOffset: 30, amount: 100, documentOffset: 128 }), // an asset in dollars
     ], TODAY, ONE_TO_ONE)
     const summary = known.commitments.map((commitment) => [commitment.Stream, commitment.Date - TODAY, commitment.Amount, commitment.CurrencyType])
-    expect(summary).toEqual([[1, 5, 1500, 1], [1, 0, 300, 1], [2, 0, -400, 1], [4, 25, -100, 2]])
+    expect(summary).toEqual([[1, 5, 1500, 1], [1, 0, 300, 1], [2, 0, -400, 1], [16, 0, -60, 1], [4, 4, -80, 1], [4, 25, -100, 2]])
     expect([...known.warningRecords.keys()]).toEqual(['sale-without-due-date', 'receivable-stale', 'payable-overdue'])
   })
   it('collects an open detracción into the detracciones lane, and moves no cash for the other memos', () => {
@@ -63,9 +66,14 @@ describe('knownDocuments', () => {
     ], TODAY, ONE_TO_ONE)
     expect(known.commitments.map((commitment) => [commitment.SiteID, commitment.Amount])).toEqual([[1, 10384], [LANE_DETRACTIONS, 1416]])
   })
-  it('owes the old payables today', () => {
-    expect(oldPayableCommitments({ Local: 500, Dollars: 0 }, TODAY).map((commitment) => [commitment.Date, commitment.Amount]))
-      .toEqual([[TODAY, -500]])
+  it('owes the old payables today, each on its purpose\'s row', () => {
+    const oldPayables = [{ Kind: 20, Purpose: PURPOSE_MERCHANDISE, Local: 500, Dollars: 0 }, { Kind: 10, Purpose: PURPOSE_OTHER, Local: 0, Dollars: 30 }]
+    expect(oldPayableCommitments(oldPayables, TODAY).map((commitment) => [commitment.Stream, commitment.Date, commitment.Amount, commitment.CurrencyType]))
+      .toEqual([[2, TODAY, -500, 1], [3, TODAY, -30, 2]])
+  })
+  it('puts a payable on its purpose\'s row and a recurring bill with the schedule', () => {
+    expect([streamOfOpenRow(20, PURPOSE_OTHER), streamOfOpenRow(10, PURPOSE_MERCHANDISE), streamOfOpenRow(12, PURPOSE_OTHER),
+      streamOfOpenRow(11, PURPOSE_OTHER)]).toEqual([3, 2, 5, 0])
   })
 })
 
@@ -142,13 +150,18 @@ describe('warnings', () => {
 
 describe('drill-down', () => {
   const items = [
-    { kind: 1, documentDate: TODAY - 5, dueDate: TODAY + 5 },
-    { kind: 1, documentDate: TODAY - 3, dueDate: 0 },
-    { kind: 20, documentDate: TODAY - 3, dueDate: TODAY },
+    { kind: 1, purpose: 0, documentDate: TODAY - 5, dueDate: TODAY + 5 },
+    { kind: 1, purpose: 0, documentDate: TODAY - 3, dueDate: 0 },
+    { kind: 20, purpose: PURPOSE_MERCHANDISE, documentDate: TODAY - 3, dueDate: TODAY },
+    { kind: 20, purpose: PURPOSE_SUPPLIES, documentDate: TODAY - 3, dueDate: TODAY },
     { dueDate: 0 }, // a payroll item: not a document
   ]
-  it('asks for each Kind\'s document dates', () => {
-    expect([...drilldownDatesByKind(items)]).toEqual([[1, [TODAY - 5, TODAY - 3]], [20, [TODAY - 3]]])
+  it('asks for each Kind and purpose\'s document dates', () => {
+    expect(drilldownSelections(items)).toEqual([
+      { kind: 1, purpose: 0, dates: [TODAY - 5, TODAY - 3] },
+      { kind: 20, purpose: PURPOSE_MERCHANDISE, dates: [TODAY - 3] },
+      { kind: 20, purpose: PURPOSE_SUPPLIES, dates: [TODAY - 3] },
+    ])
   })
   it('keeps the documents whose day and due offset match an item', () => {
     const documents = [
@@ -156,7 +169,7 @@ describe('drill-down', () => {
       { ID: 2, Label: 'Venta 2', Date: TODAY - 5, DueDate: TODAY + 40, Amount: 100, CurrencyType: 1 }, // another cell
       { ID: 3, Label: 'Venta 3', Date: TODAY - 3, DueDate: 0, Amount: 100, CurrencyType: 1 },
     ]
-    expect(documentsOfItems(items, 1, documents).map((document) => document.ID)).toEqual([1, 3])
+    expect(documentsOfItems(items, { kind: 1, purpose: 0, dates: [] }, documents).map((document) => document.ID)).toEqual([1, 3])
     expect(dueOffsetOf(TODAY, TODAY - 4)).toBe(0)
   })
 })

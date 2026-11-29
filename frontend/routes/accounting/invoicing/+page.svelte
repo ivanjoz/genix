@@ -12,7 +12,7 @@ import type { ExcelTableColumn } from '@genix/ui/excel'
 import Page from '#domain/Page.svelte'
 import { tr } from '#core/store.svelte.ts'
 import { formatN, formatTime } from '#libs/helpers.ts'
-import { EmpresaParametrosService } from '../../company/configuration/empresas.svelte'
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
 import InvoiceDetailLayer from './InvoiceDetailLayer.svelte'
 import {
   canSendInvoice, countPendingInvoices, filterInvoices, invoiceNumber, invoiceSaleOrderID,
@@ -26,7 +26,7 @@ const ui = useUI()
 const invoices = new InvoicesService(true)
 // The series code is not on the document — it lives on the company record, and the
 // document only carries the series id in the tail of its own id.
-const companyParameters = new EmpresaParametrosService()
+companyGlobalInfo.fetch()
 
 // DateInput and SearchSelect write through saveOn/save, so the filter is an object.
 let filter = $state({ fromDate: 0, toDate: 0, idText: "", state: 0 } as InvoiceFilter)
@@ -34,7 +34,7 @@ let idFilterText = $state("")
 let selectedDocument = $state(null as IInvoiceDocument | null)
 
 const seriesCodeByID = $derived(new Map(
-  (companyParameters.empresa.InvoiceSeries || []).map(series => [series.SeriesID, series.SeriesCode]),
+  (companyGlobalInfo.company.InvoiceSeries || []).map(series => [series.SeriesID, series.SeriesCode]),
 ))
 const seriesCodeOf = (document: IInvoiceDocument) =>
   seriesCodeByID.get(invoiceSeriesID(document)) || ""

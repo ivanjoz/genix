@@ -13,6 +13,10 @@ type ExpenseCategoryOption struct {
 	DefaultAccountCode int32  `cb:"3"`
 }
 
+// ExpenseCategoryMerchandise is "Merchandise purchases": the cash flow counts an expense of it as
+// merchandise whatever its account (plan/PURCHASE_PURPOSE_FORECAST_PLAN.md §10).
+const ExpenseCategoryMerchandise int8 = 11
+
 // ExpenseCategoryOptions is what the backend validates CategoryID against and — via the
 // //CATALOG: marker in frontend/routes/finance/expenses/expenses.svelte.ts — what the forms offer.
 // The ids are persisted, so they must not be renumbered.
@@ -29,7 +33,7 @@ var ExpenseCategoryOptions = []ExpenseCategoryOption{
 	{ID: 10, Label: "Other|Otros"},                                                            // nothing to infer
 	// Merchandise bought for resale or into stock: an inventory expense can pick it. No default: an
 	// inventory expense takes its supply's account.
-	{ID: 11, Label: "Merchandise purchases|Compras de mercadería"},
+	{ID: ExpenseCategoryMerchandise, Label: "Merchandise purchases|Compras de mercadería"},
 }
 
 // FindExpenseCategory returns the category with this id, and whether it exists.

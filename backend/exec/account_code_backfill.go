@@ -200,7 +200,7 @@ func backfillCompanyAccountCodes(companyID int32, shouldWrite bool, report *acco
 		}
 	}
 	if len(expensesToUpdate) > 0 {
-		if err := db.Update(&expensesToUpdate, db.TableOf[finance.Expense]().AccountCode); err != nil {
+		if err := db.Update(&expensesToUpdate, db.TableOf[finance.Expense]().AccountCode, db.TableOf[finance.Expense]().Origin); err != nil {
 			return updateError("los gastos", err)
 		}
 	}

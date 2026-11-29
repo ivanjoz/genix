@@ -29,6 +29,8 @@ var (
 func ResolveModelID(modelHash string) (string, error) {
 	if modelHash = strings.TrimSpace(modelHash); modelHash == "" {
 		if modelID := llm.DefaultModelID(); modelID != "" {
+			// Every turn logs which [[models]] entry answers it, so a local model is visible in the log.
+			core.Log("agent.harness turn model::", modelID, " provider::", llm.LookupModel(modelID).Provider, " (default)")
 			return modelID, nil
 		}
 		return "", fmt.Errorf("no [[models]] entry is configured")
@@ -37,6 +39,7 @@ func ResolveModelID(modelHash string) (string, error) {
 	if !found {
 		return "", fmt.Errorf("modelo de agente no válido: %s", modelHash)
 	}
+	core.Log("agent.harness turn model::", modelConfig.ID, " provider::", modelConfig.Provider, " (selected)")
 	return modelConfig.ID, nil
 }
 

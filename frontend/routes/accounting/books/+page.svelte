@@ -14,7 +14,7 @@ import { tr } from '#core/store.svelte.ts'
 import { sendUserNotification } from '#core/notifications.svelte.ts'
 import { formatN, formatTime } from '#libs/helpers.ts'
 import { docTypeName } from '#core/sunat-doc-type.ts'
-import { EmpresaParametrosService } from '../../company/configuration/empresas.svelte'
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
 import {
   bookOptions, bookRowDocument, bookRowModifiedDocument, bookStateCss, bookStateLabels,
   buildPeriodOptions, buildSalesBook, isWholeMonthPeriod, periodCode,
@@ -40,7 +40,7 @@ const purchasesBook = makePurchasesBookService()
 // The series code and the document type are not on a comprobante — they live on the company
 // record, and the row only carries the series id in the tail of its own id. Same join the
 // invoicing page does.
-const companyParameters = new EmpresaParametrosService()
+companyGlobalInfo.fetch()
 
 const today = new Date()
 
@@ -67,7 +67,7 @@ const isWholeMonth = $derived(isWholeMonthPeriod(selection.period))
 const shownPeriod = $derived(isWholeMonth ? selection.period : periodOfUnixDay(selection.date))
 
 const seriesByID = $derived(new Map(
-  (companyParameters.empresa.InvoiceSeries || []).map(series => [series.SeriesID, series]),
+  (companyGlobalInfo.company.InvoiceSeries || []).map(series => [series.SeriesID, series]),
 ))
 const rows = $derived(
   salesBook.response
@@ -135,8 +135,8 @@ async function exportBook() {
 // Fields 1-2 of the file. LegalName is the razón social SUNAT matches against the RUC; Name is
 // the commercial one, and it is only a fallback for a company nobody has filled in yet.
 const issuer = $derived({
-  RUC: companyParameters.empresa.RUC || "",
-  LegalName: companyParameters.empresa.LegalName || companyParameters.empresa.Name || "",
+  RUC: companyGlobalInfo.company.RUC || "",
+  LegalName: companyGlobalInfo.company.LegalName || companyGlobalInfo.company.Name || "",
 } as ISalesBookIssuer)
 
 // Everything standing between this period and a filable file. Empty means the TXT is writable —

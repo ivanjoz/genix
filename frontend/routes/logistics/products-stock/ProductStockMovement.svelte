@@ -21,7 +21,7 @@ import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { ProductsService } from '#services/production/products.svelte.ts';
 import { WarehousesService } from '../../business/branches-warehouses/branches-warehouses.svelte';
-import { EmpresaParametrosService } from '#routes/company/configuration/empresas.svelte.ts';
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts';
 import Modal from '#components/layers/Modal.svelte';
 import { manualStockDecreaseTypes, manualStockIncreaseTypes } from '#core/stock-movement-type.ts';
 import {
@@ -69,9 +69,9 @@ const almacenes = new WarehousesService()
 const productos = new ProductsService(true)
 // Supplies are not in the product catalog; the lot traceability names them.
 const supplies = new SupplyMaterialService(true)
-const empresaParametros = new EmpresaParametrosService()
+companyGlobalInfo.fetch()
 
-const blockManualInbound = $derived((empresaParametros.empresa.Flags || []).includes(COMPANY_FLAG_BLOCK_MANUAL_STOCK_INBOUND))
+const blockManualInbound = $derived((companyGlobalInfo.company.Flags || []).includes(COMPANY_FLAG_BLOCK_MANUAL_STOCK_INBOUND))
 
 const STOCK_SAVE_SUMMARY_MODAL_ID = 21
 const LOT_STATUS_MODAL_ID = 22

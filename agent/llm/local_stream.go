@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"app/core"
 )
 
 // The local provider is a llama-server (genix-local-ai) reached over the tailnet. Its streamed
@@ -124,8 +126,8 @@ func (LocalStreamTransport) RoundTrip(request *http.Request) (*http.Response, er
 	streamRequest.Body = io.NopCloser(bytes.NewReader(streamBody))
 	streamRequest.ContentLength = int64(len(streamBody))
 	turn, _ := request.Context().Value(localTurnKey{}).(*LocalTurn)
+	stage, _ := request.Context().Value(localStageKey{}).(string)
 	if turn != nil {
-		stage, _ := request.Context().Value(localStageKey{}).(string)
 		streamRequest.Header.Set("X-Genix-Turn", turn.ID)
 		streamRequest.Header.Set("X-Genix-Call", strconv.Itoa(int(turn.calls.Add(1))))
 		streamRequest.Header.Set("X-Genix-Stage", stage)
@@ -133,11 +135,20 @@ func (LocalStreamTransport) RoundTrip(request *http.Request) (*http.Response, er
 		streamRequest.Header.Set("X-Genix-Company", strconv.Itoa(int(turn.CompanyID)))
 		streamRequest.Header.Set("X-Genix-User", strconv.Itoa(int(turn.UserID)))
 	}
+	callLabel := fmt.Sprint(" model::", requestBody["model"], " stage::", stage, " turn::", streamRequest.Header.Get("X-Genix-Turn"),
+		" call::", streamRequest.Header.Get("X-Genix-Call"))
+	core.Log("llm.local call start url::", request.URL.String(), callLabel)
+	callStartedAt := time.Now()
 
 	response, err := http.DefaultTransport.RoundTrip(streamRequest)
-	if err != nil || response.StatusCode != http.StatusOK {
-		// An error answer is plain JSON, which the caller already reads.
+	if err != nil {
+		core.Log("llm.local call failed", callLabel, " error::", err)
 		return response, err
+	}
+	if response.StatusCode != http.StatusOK {
+		// An error answer is plain JSON, which the caller already reads.
+		core.Log("llm.local call failed", callLabel, " status::", response.StatusCode)
+		return response, nil
 	}
 	defer response.Body.Close()
 
@@ -147,8 +158,10 @@ func (LocalStreamTransport) RoundTrip(request *http.Request) (*http.Response, er
 	}
 	completion, err := assembleLocalStream(response.Body, report)
 	if err != nil {
+		core.Log("llm.local call failed", callLabel, " error::", err)
 		return nil, err
 	}
+	core.Log("llm.local call ok", callLabel, " ms::", time.Since(callStartedAt).Milliseconds(), " usage::", completion["usage"])
 	completionBody, err := json.Marshal(completion)
 	if err != nil {
 		return nil, fmt.Errorf("local model: encode completion: %w", err)

@@ -6,8 +6,8 @@ import {
   cajaMovimientoTipos, cashMovementAccountOptions,
   CajasService,
 } from '../../finance/cash-banks/cajas.svelte'
-import { EmpresaParametrosService } from '../../company/configuration/empresas.svelte'
-import { BcrpDefaultRates, ExchangeRatesService } from '../../finance/exchange-rate/exchange-rate.svelte'
+import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
+import { BcrpDefaultRates } from '../../finance/exchange-rate/exchange-rate.svelte'
 import { EXCHANGE_RATE_MAX_AGE_DAYS, latestSellRate, toMonthKey } from '../../finance/exchange-rate/exchange-rate'
 import { AssetsService } from '../assets/assets.svelte'
 import { PURCHASE_SOURCE_EXPENSE, PURCHASE_SOURCE_ORDER, type IPurchaseBookDocument } from '../books/books.purchases'
@@ -84,15 +84,17 @@ export class AccountingOperationsService {
 // and the Estados Financieros read a period the same way, so both show the same entries.
 export class AccountingPeriodReader {
   operationsService = new AccountingOperationsService()
-  // The series (and so the document type) of a comprobante live on the company record.
-  companyParameters = new EmpresaParametrosService()
   assetsService = new AssetsService(true)
   cashBanksService = new CajasService()
-  exchangeRatesService = new ExchangeRatesService(true)
   bcrpRates = new BcrpDefaultRates()
 
+  constructor() {
+    // The company (its series give a comprobante its document type) and the exchange rates.
+    companyGlobalInfo.fetch()
+  }
+
   seriesByID = $derived(new Map(
-    (this.companyParameters.empresa.InvoiceSeries || []).map(series => [series.SeriesID, series]),
+    (companyGlobalInfo.company.InvoiceSeries || []).map(series => [series.SeriesID, series]),
   ))
   sources = $derived.by((): IAccountingSources | null => {
     const response = this.operationsService.response
@@ -114,7 +116,7 @@ export class AccountingPeriodReader {
 
   // The official sell rate (× 1000) of a day, the company's own else BCRP's, up to a week old.
   sellRateOf(day: number): number {
-    return latestSellRate(this.exchangeRatesService.records, this.bcrpRates.ratesByMonthKey, day, EXCHANGE_RATE_MAX_AGE_DAYS)
+    return latestSellRate(companyGlobalInfo.exchangeRates, this.bcrpRates.ratesByMonthKey, day, EXCHANGE_RATE_MAX_AGE_DAYS)
   }
 
   // read loads the BCRP fallback rates of the period's month and the one before it (a rate may be

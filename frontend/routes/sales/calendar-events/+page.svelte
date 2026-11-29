@@ -16,14 +16,14 @@
   import { useUI } from '@genix/ui'
   import {
     CALENDAR_EVENT_TYPES,
-    CalendarEventsService,
     postCalendarEvent,
     SUPER_ADMIN_USER_ID,
     type ICalendarEvent,
   } from '#services/sales/calendar-events.svelte.ts'
+  import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
 
   const ui = useUI()
-  const calendarEvents = new CalendarEventsService()
+  companyGlobalInfo.fetch()
   const isSuperAdmin = (security.getUserInfo()?.ID || 0) === SUPER_ADMIN_USER_ID
   const eventTypeOptions = $derived(CALENDAR_EVENT_TYPES.map((eventType) => ({ id: eventType.id, name: tr(eventType.name) })))
   const eventTypeNameByID = $derived(new Map(eventTypeOptions.map((eventType) => [eventType.id, eventType.name])))
@@ -42,7 +42,6 @@
     showLoading(tr('Saving event...|Guardando evento...'))
     try {
       await postCalendarEvent(eventToSave)
-      await calendarEvents.fetchOnline()
       ui.openSideLayer(0)
     } catch (saveError) {
       console.error('[calendar-events] save error', { eventID: eventToSave.ID, saveError })
@@ -98,7 +97,7 @@
 
   <Layer type="content">
     <VTable css="w-full" maxHeight="calc(100vh - 13rem)"
-      columns={columns} data={calendarEvents.records}
+      columns={columns} data={companyGlobalInfo.calendarEvents}
       {filterText} getFilterContent={(event) => event.Name}
       selected={form} isSelected={(event, selected) => typeof selected === 'object'
         && event.ID === selected.ID && !!event.IsGlobal === !!selected.IsGlobal}
