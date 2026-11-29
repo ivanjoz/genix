@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -113,6 +115,18 @@ func Render(snapshotHTML, rawHTML string, options Options) (string, error) {
 		pageLine += " | " + escapeCell(title)
 	}
 	renderer.lines = append(renderer.lines, pageLine)
+	// A toast is often the only answer to a click (a refused save says why there); the aria-live
+	// region holding it is dropped below with the other live regions.
+	for _, toast := range toastsFromRaw(rawHTML) {
+		renderer.lines = append(renderer.lines, "Toast | "+escapeCell(toast))
+	}
+	// The app header is dropped below, but the page's tabs live there (Órdenes · Reporte): what a
+	// tab shows is reached only through them.
+	for _, header := range findAll(root, "header") {
+		for _, pageViews := range findAll(header, "PageViews") {
+			renderer.renderOptionGroup(pageViews, 0)
+		}
+	}
 	renderer.cardPositions = cardPositions(root)
 	renderer.renderChildren(root, 0)
 	return strings.Join(renderer.lines, "\n") + "\n", nil
@@ -285,7 +299,7 @@ func (r *renderer) collapsesInFocus(n *node) bool {
 func backgroundSummary(n *node) string {
 	parts := []string{}
 	for _, table := range findAll(n, "Table") {
-		parts = append(parts, fmt.Sprintf("Table %s (%d filas)", table.attrs["id"], len(tableRows(table))))
+		parts = append(parts, fmt.Sprintf("Table %s (%d filas)", table.attrs["id"], tableRowsCount(table, len(tableRows(table)))))
 	}
 	if len(parts) == 0 {
 		return ""
@@ -376,6 +390,7 @@ func (r *renderer) renderTable(n *node, depth int) {
 		for _, th := range findAll(n, "th") {
 			headers = append(headers, cleanText(innerText(th)))
 		}
+		headers = append(headers, FlattenHeaderGrid(gridHeaderRows(n))...)
 	}
 	line := "Table " + tableID
 	if len(headers) > 0 {
@@ -384,9 +399,10 @@ func (r *renderer) renderTable(n *node, depth int) {
 	r.emit(depth, line)
 
 	rows := tableRows(n)
+	total := tableRowsCount(n, len(rows))
 	for index, row := range rows {
 		if index == r.options.MaxRows {
-			r.emit(depth+1, fmt.Sprintf("More | +%d filas", len(rows)-index))
+			r.emit(depth+1, fmt.Sprintf("More | +%d filas", total-index))
 			break
 		}
 		cells := []string{}
@@ -407,6 +423,15 @@ func (r *renderer) renderTable(n *node, depth int) {
 	}
 }
 
+// tableRowsCount is the rows a Table holds: its `rows-count` when virtualized (it renders only a
+// window of them), else the rows rendered.
+func tableRowsCount(n *node, rendered int) int {
+	if count, err := strconv.Atoi(n.attrs["rows-count"]); err == nil && count > rendered {
+		return count
+	}
+	return rendered
+}
+
 // tableRows: the registered Row components, or the body rows of a table whose rows are not registered
 // (an editable grid: its cells are the components, `{CellInput 158:102 = "x"}`).
 func tableRows(n *node) []*node {
@@ -417,6 +442,12 @@ func tableRows(n *node) []*node {
 	for _, tr := range findAll(n, "tr") {
 		if cells := directCells(tr); len(cells) > 0 && cells[0].tag != "th" {
 			bodyRows = append(bodyRows, tr)
+		}
+	}
+	// A div grid (genix-ui TableGrid: the exchange-rate calendar) marks its rows and cells by role.
+	for _, row := range allDescendants(n) {
+		if cells := directCells(row); row.tag != "tr" && row.attrs["role"] == "row" && len(cells) > 0 && cells[0].attrs["role"] != "columnheader" {
+			bodyRows = append(bodyRows, row)
 		}
 	}
 	return bodyRows
@@ -535,6 +566,40 @@ func floatingLayersFromRaw(rawHTML string) map[string]bool {
 	return layers
 }
 
+// toastsFromRaw returns the texts of the notifications on screen (genix-ui `notify-toast`).
+func toastsFromRaw(rawHTML string) []string {
+	toasts := []string{}
+	document, err := html.Parse(strings.NewReader(rawHTML))
+	if err != nil {
+		return toasts
+	}
+	var text func(*html.Node) string
+	text = func(n *html.Node) string {
+		if n.Type == html.TextNode {
+			return n.Data
+		}
+		parts := []string{}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			parts = append(parts, text(child))
+		}
+		return strings.Join(parts, " ")
+	}
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && slices.Contains(strings.Fields(htmlAttr(n, "class")), "notify-toast") {
+			if toast := cleanText(text(n)); toast != "" {
+				toasts = append(toasts, toast)
+			}
+			return
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(document)
+	return toasts
+}
+
 // HeaderCell is one <th> with its spans.
 type HeaderCell struct {
 	Text             string
@@ -557,6 +622,25 @@ func headerRows(thead *html.Node) [][]HeaderCell {
 			})
 		}
 		rows = append(rows, row)
+	}
+	return rows
+}
+
+// gridHeaderRows reads a div grid's header cells (role="columnheader", genix-ui TableGrid): a
+// grouped header states its level with aria-rowindex and its extent with aria-colspan/aria-rowspan.
+func gridHeaderRows(table *node) [][]HeaderCell {
+	rows := [][]HeaderCell{}
+	for _, header := range allDescendants(table) {
+		if header.attrs["role"] != "columnheader" {
+			continue
+		}
+		level := atoiOrOne(header.attrs["aria-rowindex"])
+		for len(rows) < level {
+			rows = append(rows, []HeaderCell{})
+		}
+		rows[level-1] = append(rows[level-1], HeaderCell{
+			Text: cleanText(innerText(header)), ColSpan: atoiOrOne(header.attrs["aria-colspan"]), RowSpan: atoiOrOne(header.attrs["aria-rowspan"]),
+		})
 	}
 	return rows
 }
@@ -607,11 +691,12 @@ func hasCell(grid map[[2]int]string, row, column int) bool {
 // ── snapshot parsing ────────────────────────────────────────────────────────
 
 // parseSnapshot reads the snapshot as lenient XML: Go's HTML parser would lowercase the component
-// tags and move <TableBody>/<Row> out of <table> (foster parenting).
+// tags and move <TableBody>/<Row> out of <table> (foster parenting). ParsePageHTML self-closes the
+// void elements, so no auto-close list is set: its case-blind match would close an <Input> that
+// holds a component (the document type selector) at its first child.
 func parseSnapshot(snapshotHTML string) (*node, error) {
 	decoder := xml.NewDecoder(strings.NewReader(snapshotHTML))
 	decoder.Strict = false
-	decoder.AutoClose = xml.HTMLAutoClose
 	decoder.Entity = xml.HTMLEntity
 	root := &node{tag: "#root"}
 	stack := []*node{root}
@@ -717,7 +802,7 @@ func allDescendants(n *node) []*node {
 func directCells(row *node) []*node {
 	cells := []*node{}
 	for _, child := range row.children {
-		if child.tag == "td" || child.tag == "th" {
+		if role := child.attrs["role"]; child.tag == "td" || child.tag == "th" || role == "cell" || role == "gridcell" || role == "columnheader" {
 			cells = append(cells, child)
 		}
 	}
@@ -732,13 +817,7 @@ func spanishLabel(label string) string {
 	label = strings.TrimSpace(label)
 	// The match is "<char>|<char>": the Spanish half starts right after the "|".
 	if location := unspacedBilingualSeparator.FindStringIndex(label); location != nil {
-		english, spanish := label[:location[0]+1], label[location[0]+2:]
-		if strings.Contains(english, " ") && !strings.Contains(strings.TrimSpace(spanish), " ") {
-			// One word swapped inside a sentence: "create a new client|cliente." → "create a new cliente."
-			label = english[:strings.LastIndex(english, " ")+1] + spanish
-		} else {
-			label = strings.TrimSpace(spanish)
-		}
+		label = strings.TrimSpace(label[location[0]+2:])
 	}
 	return strings.ReplaceAll(label, " | ", " / ")
 }
