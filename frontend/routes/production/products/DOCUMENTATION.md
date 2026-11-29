@@ -94,8 +94,8 @@ closes any open side layer and resets the working form.
 
 The Products list shows only made products (`Origen = Fabricado`). Bought products are never
 listed here, even when their name matches the filter — look for them in **Mercaderías**. The filter
-box ("Filter products|Filtrar productos") narrows the loaded list by product name (Products view)
-or by name/description (Categories and Brands views); it is a local filter, not a server search.
+box narrows the loaded list by product name (Products view, "Filtrar productos") or by
+name/description (Categories and Brands views, "Filtrar categorías" / "Filtrar marcas"); it is a local filter, not a server search.
 
 The table shows ID, product name, category names, price, discount, final price, and the sub-unit
 summary (`quantity x unit`). Products are listed most recently created first. Selecting a row

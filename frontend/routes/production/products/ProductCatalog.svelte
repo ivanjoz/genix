@@ -57,6 +57,12 @@ import {
   const catalogRecords = $derived(productos.records.filter((product) => product.Origin === origin));
 
   let view = $state(1);
+  // The toolbar's filter and "New" button act on the active view, so their labels name its record.
+  const toolbarLabels = $derived(
+    view === 2 ? { filter: "Filter categories|Filtrar categorías", newRecord: "Shows the form to create a new category.|Abrir el formulario para crear una categoría." }
+    : view === 3 ? { filter: "Filter brands|Filtrar marcas", newRecord: "Shows the form to create a new brand.|Abrir el formulario para crear una marca." }
+    : { filter: "Filter products|Filtrar productos", newRecord: "Shows the form to create a new product in a side layer.|Abrir el formulario para crear un producto." }
+  );
   let layerView = $state(1);
   let productoForm = $state({} as IProduct);
   // svelte-ignore non_reactive_update
@@ -588,7 +594,7 @@ import {
         view = e[0] as number;
       }}
     />
-    <FilterInput label="Filter products|Filtrar productos"
+    <FilterInput label={toolbarLabels.filter}
       css="w-full md:w-200 md:ml-12 col-span-5"
       icon="icon-[fa--search]"
       bind:value={filterText}
@@ -609,7 +615,7 @@ import {
       />
     {/if}
 
-    <Button name="New|Nuevo" label="Shows the form to create a new product in a side layer.|Abrir el formulario para crear un producto."
+    <Button name="New|Nuevo" label={toolbarLabels.newRecord}
       color="green"
       icon="icon-[fa--plus]"
       hideNameOnMobile

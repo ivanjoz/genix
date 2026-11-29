@@ -83,9 +83,9 @@ strip read **Merchandise (Mercaderías)**; the strip switches between **Merchand
 open side layer and resets the working form.
 
 The list shows only bought products (`Origen = Comprado`). Made products are never listed here —
-look for them in **Productos**. The filter box ("Filter products|Filtrar productos") narrows the
-loaded list by name (or by name/description in Categories and Brands); it is a local filter, not
-a server search.
+look for them in **Productos**. The filter box narrows the loaded list by name ("Filtrar productos"), or by
+name/description in Categories and Brands ("Filtrar categorías" / "Filtrar marcas"); it is a local
+filter, not a server search.
 
 The table shows ID, name, category names, price, discount, final price, and the sub-unit summary
 (`quantity x unit`), most recently created first. Selecting a row opens it in the side layer.
