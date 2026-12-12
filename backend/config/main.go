@@ -11,7 +11,6 @@ var ModuleHandlers = core.AppRouterType{
 	"POST.company-parameters":         PostEmpresaParametros,
 	"GET.company-global-info":         GetCompanyGlobalInfo,
 	"POST.company":                    PostEmpresa,
-	"POST.system-parameters":          PostSystemParameters,
 	"GET.system-metrics-stream":       GetSystemMetricsStream,
 	"GET.server-metrics":              GetServerMetrics,
 	"GET.observability":               GetObservability,

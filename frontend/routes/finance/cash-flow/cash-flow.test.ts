@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ICashFlowCommitment, ICashFlowEntry } from '#services/finance/cash-flow.svelte.ts'
 import {
   buildCashFlowGrid, CASH_FLOW_LAYER_PLANNED, CASH_FLOW_LAYER_SCHEDULED, cashBanksByLane, cashFlowLanes, firstNegativeDay,
-  LANE_COMPANY, LANE_DETRACTIONS, LANE_TOTAL, monthlyGrid, payTaxesFromDetractions, PLANNED_STREAM_ID, toPEN,
+  foldGrid, LANE_COMPANY, LANE_DETRACTIONS, LANE_TOTAL, payTaxesFromDetractions, PLANNED_STREAM_ID, toPEN,
 } from './cash-flow.ts'
 import { pageWarnings, rankWarnings } from './cash-flow-warnings.ts'
 
@@ -45,10 +45,19 @@ describe('buildCashFlowGrid', () => {
     // UnixDay 20026 is 2024-10-30: two days of October, then November.
     const daily = buildCashFlowGrid({ commitments: [commitment({ Date: 20026, DueDate: 20026, Amount: 100 }),
       commitment({ Date: 20027, DueDate: 20027, Amount: 50 }), commitment({ Date: 20028, DueDate: 20028, Amount: -30 })], entries: [], cashBanks: [], lane: LANE_TOTAL, today: 20026, horizonDays: 4, usdSellRate: 1000 })
-    const monthly = monthlyGrid(daily)
+    const monthly = foldGrid(daily, 'month')
     expect(monthly.days).toEqual([20026, 20028])
     expect(monthly.rows[0].cells.map((cell) => cell.amount)).toEqual([150, -30])
     expect(monthly.closing).toEqual([150, 120])
+  })
+
+  it('folds the days by week, 7 days from today', () => {
+    const daily = buildCashFlowGrid({ commitments: [commitment({ Date: TODAY + 1, DueDate: TODAY + 1, Amount: 100 }),
+      commitment({ Date: TODAY + 8, DueDate: TODAY + 8, Amount: -30 })], entries: [], cashBanks: [], lane: LANE_TOTAL, today: TODAY, horizonDays: 10, usdSellRate: 1000 })
+    const weekly = foldGrid(daily, 'week')
+    expect(weekly.days).toEqual([TODAY, TODAY + 7])
+    expect(weekly.rows[0].cells.map((cell) => cell.amount)).toEqual([100, -30])
+    expect(weekly.closing).toEqual([100, 70])
   })
 
   it('keeps one site, or the company lane, apart', () => {
@@ -72,7 +81,7 @@ describe('buildCashFlowGrid', () => {
     expect(grid.afterOverdue).toBe(500)
     expect(grid.closing).toEqual([400, 400])
     // The monthly view keeps the overdue column.
-    expect(monthlyGrid(grid).rows[1].overdue.amount).toBe(-800)
+    expect(foldGrid(grid, 'month').rows[1].overdue.amount).toBe(-800)
   })
 
   it('finds the first day below zero', () => {

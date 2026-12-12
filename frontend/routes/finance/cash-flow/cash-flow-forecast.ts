@@ -11,6 +11,7 @@ import {
   CASH_FLOW_LAYER_FORECAST, CASH_FLOW_STREAM_FORECAST_ASSETS, CASH_FLOW_STREAM_FORECAST_COLLECTIONS, CASH_FLOW_STREAM_FORECAST_MERCHANDISE,
   CASH_FLOW_STREAM_FORECAST_OTHER, CASH_FLOW_STREAM_FORECAST_SUPPLIES, CASH_FLOW_STREAM_FORECAST_TAXES, toPEN,
 } from './cash-flow.ts'
+import { makeWarning } from './cash-flow-warnings.ts'
 
 // The Forecast layer of the cash flow (plan/CASH_FLOW_FORECAST_PLAN.md §4, §6, §7.3): the documents
 // not recorded yet. The forecast engine (Rust → WASM, run in cash-flow.worker.ts) learns each site's
@@ -34,8 +35,17 @@ export const HISTORY_SHORT_DAYS = 90
  * that changed there (a late expense, an annulled sale) is fitted again. Older corrections are rare.
  */
 export const CHANGE_CHECK_DAYS = 120
-/** Bump when the series' meaning changes: a stored state of another version is fitted from scratch. */
-export const ENGINE_STATE_VERSION = 3
+/**
+ * Bump when the series' meaning or the engine's state format changes (forecast/ STATE_VERSION): a
+ * stored state of another version is fitted from scratch.
+ */
+export const ENGINE_STATE_VERSION = 4
+/**
+ * Days without sales or spending after which a series that moved cash almost every day is read as
+ * missing records, not as a business that stopped: the engine censors them (EngineConfig.silenceDays)
+ * and the page warns (`series-silent`).
+ */
+export const ENGINE_SILENCE_DAYS = 7
 
 // Series ids inside the engine: the sales of a site are product 0; its unscheduled spending that does
 // not follow the sales is product OTHER_SPENDING_PRODUCT_ID (office, services) or ASSETS_PRODUCT_ID
@@ -84,16 +94,20 @@ export interface ICashFlowSeriesBuild {
   firstSaleDayBySite: Map<number, number>
   /** Crédito fiscal over gross amount of the spending in the window: the IGV a forecast purchase recovers. */
   purchaseTaxRatio: number
-  /** What each buying site spends on merchandise and on supplies per sol the company sells. */
-  restockRatios: IRestockRatio[]
+  /** Who buys the restock: each buying site and purpose's share of the merchandise and supplies bought. */
+  restockShares: IRestockShare[]
+  /** Crédito fiscal over gross amount of the merchandise and supplies bought: what grosses a net cost up to its payment. */
+  restockTaxRatio: number
 }
 
 /**
- * A restock ratio: the share of the company's sales that one site spends buying one purpose
- * (merchandise or supplies) — margin, waste and stock build-up included, as no sale stores its cost.
- * Against the company's sales, not the site's: a warehouse that buys for every store has no sales of
- * its own (plan/PURCHASE_PURPOSE_FORECAST_PLAN.md §5).
+ * One buying site and purpose (merchandise or supplies) with its share of the company's restock
+ * purchases. A warehouse that buys for every store has no sales of its own, so the restock is split
+ * by who bought it, not by who sold (plan/PURCHASE_PURPOSE_FORECAST_PLAN.md §5).
  */
+export interface IRestockShare { siteID: number, purpose: number, share: number }
+
+/** A restock ratio: what one site pays buying one purpose per sol (gross) the company sells. */
 export interface IRestockRatio { siteID: number, purpose: number, ratio: number }
 
 const isRestockPurpose = (purpose: number) => purpose === PURPOSE_MERCHANDISE || purpose === PURPOSE_SUPPLIES
@@ -101,10 +115,10 @@ const isRestockPurpose = (purpose: number) => purpose === PURPOSE_MERCHANDISE ||
 /**
  * buildCashFlowSeries sums the cash-documents rows over the window, in soles: one sales series per site
  * (open and settled sales), and per site one series of other spending and one of asset purchases
- * (equipment included). Merchandise and supplies make no series: they give the restock ratios, from
- * the company's first sale on (stock bought before selling started would read as a cost of sales). A
- * schedule's periods are left out: the schedules project them. Sales of no site (site 0) are a series
- * of their own: their cash is the company lane's, as the Known receivables are.
+ * (equipment included). Merchandise and supplies make no series: what they will cost follows the
+ * forecast sales at their cost (restockRatiosOf); here they only tell who buys them and the IGV they
+ * carry. A schedule's periods are left out: the schedules project them. Sales of no site (site 0) are a
+ * series of their own: their cash is the company lane's, as the Known receivables are.
  */
 export function buildCashFlowSeries(rows: ICashDocumentRow[], window: ICashFlowWindow, sellRateOfDay: (day: number) => number): ICashFlowSeriesBuild {
   const dayCount = window.lastDay - window.startDay + 1
@@ -122,7 +136,8 @@ export function buildCashFlowSeries(rows: ICashDocumentRow[], window: ICashFlowW
   let firstSaleDay: number | undefined
   const firstSaleDayBySite = new Map<number, number>()
   let spendingCents = 0, spendingTaxCents = 0
-  const restockRows: { siteID: number, purpose: number, date: number, cents: number }[] = []
+  let restockCents = 0, restockTaxCents = 0
+  const restockCentsBySitePurpose = new Map<string, IRestockShare>()
   for (const row of rows) {
     const dayIndex = row.date - window.startDay
     // A memo is beside its document's total (a free line's value, a detracción, a retención): the
@@ -136,10 +151,16 @@ export function buildCashFlowSeries(rows: ICashDocumentRow[], window: ICashFlowW
       if (row.date < (firstSaleDayBySite.get(row.siteID) ?? Infinity)) firstSaleDayBySite.set(row.siteID, row.date)
       continue
     }
+    const taxCents = igvOfGross(row.taxGroup, amountCents)
     spendingCents += amountCents
-    spendingTaxCents += igvOfGross(row.taxGroup, amountCents)
+    spendingTaxCents += taxCents
     if (isRestockPurpose(row.purpose)) {
-      restockRows.push({ siteID: row.siteID, purpose: row.purpose, date: row.date, cents: amountCents })
+      restockCents += amountCents
+      restockTaxCents += taxCents
+      const key = `${row.siteID}_${row.purpose}`
+      const restockShare = restockCentsBySitePurpose.get(key) || { siteID: row.siteID, purpose: row.purpose, share: 0 }
+      restockShare.share += amountCents
+      restockCentsBySitePurpose.set(key, restockShare)
       continue
     }
     const isAsset = spendingGroupOf(row.kind) === KIND_ASSET_OPEN || row.purpose === PURPOSE_EQUIPMENT
@@ -148,32 +169,69 @@ export function buildCashFlowSeries(rows: ICashDocumentRow[], window: ICashFlowW
   }
 
   const series = [...seriesByKey.values()].sort((left, right) => left.siteID - right.siteID || left.productID - right.productID)
+  const restockShares = [...restockCentsBySitePurpose.values()]
+    .filter((restockShare) => restockShare.share > 0)
+    .map((restockShare) => ({ ...restockShare, share: restockShare.share / restockCents }))
+    .sort((left, right) => left.siteID - right.siteID || left.purpose - right.purpose)
   return {
     series, firstSaleDay, firstSaleDayBySite, purchaseTaxRatio: spendingCents > 0 ? spendingTaxCents / spendingCents : 0,
-    restockRatios: restockRatiosOf(restockRows, series, window, firstSaleDay),
+    restockShares, restockTaxRatio: restockCents > 0 ? restockTaxCents / restockCents : 0,
   }
 }
 
-/** The restock ratios over the days from the company's first sale: each site and purpose's purchases ÷ every sale. */
-function restockRatiosOf(restockRows: { siteID: number, purpose: number, date: number, cents: number }[], series: ICashFlowSeries[],
-  window: ICashFlowWindow, firstSaleDay: number | undefined): IRestockRatio[] {
-  if (firstSaleDay === undefined) return []
-  const firstIndex = firstSaleDay - window.startDay
-  const salesCents = series.filter((oneSeries) => isSalesSeries(oneSeries.productID))
-    .reduce((total, oneSeries) => total + oneSeries.values.slice(firstIndex).reduce((sum, value) => sum + value * 100, 0), 0)
-  if (salesCents <= 0) return []
-  const centsBySitePurpose = new Map<string, IRestockRatio>()
-  for (const restockRow of restockRows) {
-    if (restockRow.date < firstSaleDay) continue
-    const key = `${restockRow.siteID}_${restockRow.purpose}`
-    const ratio = centsBySitePurpose.get(key) || { siteID: restockRow.siteID, purpose: restockRow.purpose, ratio: 0 }
-    ratio.ratio += restockRow.cents
-    centsBySitePurpose.set(key, ratio)
+/** What the sales of the history cost at today's cost of each product, net of IGV on both sides. */
+export interface ICostOfSales {
+  /** Units sold × today's average cost, in PEN cents (the stock values it net of recoverable IGV). */
+  costCents: number
+  /** The sales of the products with a cost, without their IGV and with it, in PEN cents. */
+  netSalesCents: number
+  grossSalesCents: number
+  /** Products sold with no cost in the stock: left out of both sides. Gross PEN cents sold of each. */
+  uncostedSales: { productID: number, salesCents: number }[]
+}
+
+/**
+ * costOfSalesOf values the units sold in the sale-summary files at each product's current average
+ * cost (unitCostOfProduct, PEN cents per whole unit). Today's cost, not the one of each sale's day:
+ * what matters to the cash is what restocking costs now. The past purchases are not used: stock
+ * bought beyond what was sold is a reserve already paid, not a cost that repeats with every sale.
+ */
+export function costOfSalesOf(saleFiles: FrameFileRows[], unitCostOfProduct: Map<number, number>,
+  taxGroupOfProduct: (productID: number) => number): ICostOfSales {
+  const costOfSales: ICostOfSales = { costCents: 0, netSalesCents: 0, grossSalesCents: 0, uncostedSales: [] }
+  const uncostedCentsByProduct = new Map<number, number>()
+  for (const file of saleFiles) {
+    const productIDs = file.rows[SALE_ROW_PRODUCT_ID] as number[]
+    const amounts = file.sums[SALE_SUM_AMOUNT] as number[]
+    const quantities = file.sums[SALE_SUM_QUANTITY] as number[]
+    productIDs.forEach((productID, rowIndex) => {
+      const unitCost = unitCostOfProduct.get(productID)
+      if (unitCost === undefined) {
+        uncostedCentsByProduct.set(productID, (uncostedCentsByProduct.get(productID) || 0) + amounts[rowIndex])
+        return
+      }
+      costOfSales.costCents += unitCost * quantities[rowIndex] / FRAME_FLOAT_SCALE
+      costOfSales.grossSalesCents += amounts[rowIndex]
+      costOfSales.netSalesCents += amounts[rowIndex] - igvOfGross(taxGroupOfProduct(productID), amounts[rowIndex])
+    })
   }
-  return [...centsBySitePurpose.values()]
-    .map((ratio) => ({ ...ratio, ratio: ratio.ratio / salesCents }))
-    .filter((ratio) => ratio.ratio > 0)
-    .sort((left, right) => left.siteID - right.siteID || left.purpose - right.purpose)
+  costOfSales.uncostedSales = [...uncostedCentsByProduct]
+    .filter(([, salesCents]) => salesCents > 0)
+    .map(([productID, salesCents]) => ({ productID, salesCents }))
+    .sort((left, right) => right.salesCents - left.salesCents)
+  return costOfSales
+}
+
+/**
+ * restockRatiosOf is what each buying site pays for each purpose per sol the company sells: the cost of
+ * sales per gross sol, grossed up by the IGV the restock purchases carry, split by who bought them.
+ * Without restock purchases in the history the company lane buys it all as merchandise.
+ */
+export function restockRatiosOf(costOfSales: ICostOfSales, restockShares: IRestockShare[], restockTaxRatio: number): IRestockRatio[] {
+  if (costOfSales.grossSalesCents <= 0 || costOfSales.costCents <= 0) return []
+  const paidPerSol = costOfSales.costCents / (1 - restockTaxRatio) / costOfSales.grossSalesCents
+  const shares = restockShares.length ? restockShares : [{ siteID: 0, purpose: PURPOSE_MERCHANDISE, share: 1 }]
+  return shares.map((restockShare) => ({ siteID: restockShare.siteID, purpose: restockShare.purpose, ratio: paidPerSol * restockShare.share }))
 }
 
 /**
@@ -568,6 +626,21 @@ export function forecastWarnings(input: {
   return warnings
 }
 
+/**
+ * The products with no cost in the stock: sold in the history (left out of the margin and of what the
+ * forecast restocks), or in the sales plan (their planned sales restock at the others' cost).
+ */
+export function costWarnings(costOfSales: ICostOfSales, unitCostOfProduct: Map<number, number>, plannedProductIDs: number[],
+  productName: (productID: number) => string): ICashFlowServerWarning[] {
+  const soldWithoutCost = costOfSales.uncostedSales
+    .map((sale) => ({ ID: sale.productID, Label: productName(sale.productID), amountPEN: sale.salesCents }))
+  const plannedWithoutCost = plannedProductIDs.filter((productID) => !unitCostOfProduct.has(productID))
+    .map((productID) => ({ ID: productID, Label: productName(productID), amountPEN: 0 }))
+  return ([['sale-without-cost', soldWithoutCost], ['plan-product-without-cost', plannedWithoutCost]] as const)
+    .filter(([, records]) => records.length > 0)
+    .map(([code, records]) => makeWarning(code, records))
+}
+
 /** The series packed series-major for the worker, with the change-check hashes the stored state keeps. */
 export interface IEngineRunRequest {
   runID: number
@@ -584,7 +657,29 @@ export interface IEngineRunRequest {
   values: Float64Array
 }
 
-export type IEngineWorkerAnswer = { runID: number, forecast: IEngineForecast, mode: TEnginePlan['mode'] } | { runID: number, error: string }
+/** A series the engine reads as silent on its last day: `days` without sales or spending (ENGINE_SILENCE_DAYS). */
+export interface IEngineSilence {
+  siteID: number
+  productID: number
+  days: number
+}
+
+export type IEngineWorkerAnswer =
+  | { runID: number, forecast: IEngineForecast, silences: IEngineSilence[], mode: TEnginePlan['mode'] }
+  | { runID: number, error: string }
+
+/**
+ * The series the engine forecasts as if their records resumed: the user must know the forecast holds
+ * through days that recorded nothing. One record per site and direction, dated by its last movement.
+ */
+export function silenceWarnings(silences: IEngineSilence[], lastDay: number, siteName: (siteID: number) => string,
+  dateOf: (unixDay: number) => string): ICashFlowServerWarning[] {
+  const records = silences.map((silence) => ({
+    ID: silence.siteID,
+    Label: `${siteName(silence.siteID)} · ${isSalesSeries(silence.productID) ? 'ventas' : 'pagos'} · ${silence.days} d, desde ${dateOf(lastDay - silence.days)}`,
+  }))
+  return records.length ? [{ Code: 'series-silent', AmountAtStakePEN: 0, Records: records, RecordCount: records.length }] : []
+}
 
 export const packEngineRequest = (
   runID: number, storageKey: string, series: ICashFlowSeries[], window: ICashFlowWindow, horizonDays: number,

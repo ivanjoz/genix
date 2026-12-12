@@ -2,7 +2,8 @@ import { productoUnidadOptions } from '#core/products-lists.ts'
 import { formatQuantity } from '#core/quantity.ts'
 import { WarehousesService } from '#routes/business/branches-warehouses/branches-warehouses.svelte.ts'
 import { ProductStockSimpleService } from '#routes/logistics/products-stock/stock-movement.ts'
-import { copyProductionFields, estimateProductionUnitCost, supplyAverageCosts } from '#routes/production/products/product-production.ts'
+import { copyProductionFields, estimateProductionUnitCost } from '#routes/production/products/product-production.ts'
+import { productAverageCosts } from '#core/stock-cost.ts'
 import {
   SUPPLY_ORIGIN_SEMI_FINISHED, SupplyMaterialService,
 } from '#routes/production/supplies-materials/supply-material.svelte.ts'
@@ -33,7 +34,7 @@ export class ProductionCatalogs {
       .map((supply) => [supply.ID, supply] as [number, IRecipeProduct]),
   ]))
   recipeProductOptions = $derived([...this.recipeProductsByID.values()].sort((left, right) => left.Name.localeCompare(right.Name)))
-  averageCostBySupplyID = $derived(supplyAverageCosts(this.stockRows.records))
+  averageCostBySupplyID = $derived(productAverageCosts(this.stockRows.records))
   costPerHourByLaborTypeID = $derived(new Map(this.laborTypes.records.map((laborType) => [laborType.ID, laborType.CostPerHour])))
 
   // The providers (client_provider Type 2): a subcontracted order's workshop (§8).

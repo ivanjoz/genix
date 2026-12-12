@@ -3,16 +3,16 @@
   import type { ITableColumn } from '#components/vTable/types.ts'
   import { tr } from '#core/store.svelte.ts'
   import { formatN } from '#libs/helpers.ts'
-  import { formatPeriod, periodOfDay } from '#routes/hr/payroll/payroll.ts'
-  import { CASH_FLOW_STREAMS, type ICashFlowCell, type ICashFlowGrid, type ICashFlowRow } from './cash-flow.ts'
+  import { CASH_FLOW_STREAMS, type CashFlowColumnUnit, type ICashFlowCell, type ICashFlowGrid, type ICashFlowRow } from './cash-flow.ts'
+  import { columnLabel } from './cash-flow.utils.ts'
 
-  // The lane's grid: the opening cash, one row per stream (income first), then the closing balance.
-  // Columns: the total, the overdue (due before today, settled first) and one per day (or month). A
+  // The lane's grid: one row per stream (income first), then the closing balance.
+  // Columns: the total, the overdue (due before today, settled first) and one per day, week or month. A
   // stream's cell opens its records (onCellClick, day null for the overdue); a row name's tooltip says
   // what the row holds, and its arrow whether the money comes in (green, up) or goes out (red, down).
-  let { grid, isMonthly, onCellClick }: {
+  let { grid, unit, onCellClick }: {
     grid: ICashFlowGrid
-    isMonthly: boolean
+    unit: CashFlowColumnUnit
     onCellClick: (row: ICashFlowRow, cell: ICashFlowCell, day: number | null) => void
   } = $props()
 
@@ -25,15 +25,12 @@
     stream?: ICashFlowRow
   }
 
-  const WEEKDAY_NAMES = ['Sun|Dom', 'Mon|Lun', 'Tue|Mar', 'Wed|Mié', 'Thu|Jue', 'Fri|Vie', 'Sat|Sáb']
   const streamByID = new Map(CASH_FLOW_STREAMS.map((stream) => [stream.id, stream]))
   const formatAmount = (cents: number) => cents ? formatN(cents / 100, 0) : ''
 
-  // The balance rows roll left to right: the opening sits in the overdue column, the closing after it
-  // is the balance once the overdue is settled.
+  // The opening cash is on the summary cards, not here. The closing balance rolls left to right: in
+  // the overdue column it is the opening once the overdue is settled.
   const tableRows = $derived.by((): ITableRow[] => [
-    { label: 'Opening cash|Saldo inicial', description: 'Cash today in the registers and banks of this view.|Dinero hoy en las cajas y bancos de esta vista.',
-      overdue: grid.opening, amounts: grid.days.map(() => 0), total: null },
     ...grid.rows.map((row): ITableRow => ({
       label: streamByID.get(row.streamID)?.name || String(row.streamID), description: streamByID.get(row.streamID)?.description || '',
       overdue: row.overdue.amount, amounts: row.cells.map((cell) => cell.amount), total: row.total, stream: row,
@@ -49,13 +46,6 @@
     return row.total > 0
       ? '<span class="icon-[fa--arrow-up] text-green-fg mr-6 align-[-1px]" aria-label="Ingreso"></span>'
       : '<span class="icon-[fa--arrow-down] text-red-fg mr-6 align-[-1px]" aria-label="Egreso"></span>'
-  }
-
-  const columnHeader = (unixDay: number) => {
-    if (isMonthly) return formatPeriod(periodOfDay(unixDay))
-    const date = new Date(unixDay * 86400000)
-    const dayMonth = `${String(date.getUTCDate()).padStart(2, '0')}/${String(date.getUTCMonth() + 1).padStart(2, '0')}`
-    return `${tr(WEEKDAY_NAMES[date.getUTCDay()])} ${dayMonth}`
   }
 
   // An amount cell: bold on the balance rows, clickable on a stream's, red when negative.
@@ -78,7 +68,7 @@
       onCellClick: (row) => { if (row.stream && row.overdue) onCellClick(row.stream, row.stream.overdue, null) },
     },
     ...grid.days.map((unixDay, dayIndex): ITableColumn<ITableRow> => ({
-      id: `day-${dayIndex}`, header: columnHeader(unixDay), headerCss: `${isMonthly ? 'w-120' : 'w-96'} whitespace-nowrap`,
+      id: `day-${dayIndex}`, header: columnLabel(unixDay, unit), headerCss: `${unit === 'day' ? 'w-96' : 'w-120'} whitespace-nowrap`,
       css: 'px-6 text-right',
       getValue: (row) => formatAmount(row.amounts[dayIndex]),
       setCellCss: (row) => amountCellCss(row, row.amounts[dayIndex]),

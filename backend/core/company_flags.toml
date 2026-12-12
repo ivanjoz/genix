@@ -28,6 +28,8 @@ label = "Commercial|Comercial"
 5 = { name = "Disable consigned delivery at Point of Sale|Deshabilitar entrega consignada en Punto de Venta" }
 6 = { name = "Disable express inventory entry (no P.O.)|Deshabilitar ingreso express de inventario (sin O.C.)" }
 7 = { name = "Spread Exchange Rate|Spread de tipo de cambio", type = "i:3", bytes = 2 }
+# Percent (0–100) the Sales Plan pulls the sales forecast and the cash flow toward it; unset = no pull.
+16 = { name = "Sales plan weight on the forecast (%)|Peso del plan de ventas en el pronóstico (%)", type = "i:0", bytes = 2 }
 
 # 9 (logistics: block stock movements without a purchase cost) was removed — the stock engine
 # now always refuses an uncosted inflow into a row with no average cost. Do not reuse 9.

@@ -24,6 +24,8 @@ var ModuleHandlers = core.AppRouterType{
 	"GET.cash-documents": GetCashDocuments,
 	// Cash flow drill-down: the open documents behind a cell
 	"GET.cash-documents-day": GetCashDocumentsDay,
+	// Receivables & payables calendar: the open-debt slice of each document table
+	"GET.receivables-payables": GetReceivablesPayables,
 	// Cash flow forecast: Known + Scheduled layers, planned entries
 	"GET.cash-flow-entries":  GetCashFlowEntries,
 	"POST.cash-flow-entries": PostCashFlowEntries,

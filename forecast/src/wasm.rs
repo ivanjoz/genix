@@ -161,12 +161,26 @@ struct PendingRefitsOutput {
 }
 
 /// Series whose refit trigger fired: `{ series: positions, reasons }`, reasons one of "Scenario",
-/// "Calendar", "ModelSwitch", "WorseThanNaive", "Period".
+/// "Calendar", "ModelSwitch", "WorseThanNaive", "Period", "Silence".
 #[wasm_bindgen(js_name = pendingRefits)]
 pub fn pending_refits(state: &[u8]) -> Result<JsValue, JsError> {
     let state = decode(state)?;
     let (series, reasons) = engine::pending_refits(&state).into_iter().unzip();
     to_js(&PendingRefitsOutput { series, reasons })
+}
+
+#[derive(Serialize)]
+struct SilencesOutput {
+    series: Vec<u32>,
+    days: Vec<u32>,
+}
+
+/// Series silent on the state's last day (EngineConfig.silenceDays): `{ series: positions, days }`,
+/// days being how long each has gone without sales.
+#[wasm_bindgen]
+pub fn silences(state: &[u8]) -> Result<JsValue, JsError> {
+    let (series, days) = engine::silences(&decode(state)?).into_iter().unzip();
+    to_js(&SilencesOutput { series, days })
 }
 
 /// Online accuracy of each series, carried across refits: `{ count, wape, bias, mase }`, each series-major

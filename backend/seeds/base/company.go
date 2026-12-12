@@ -42,7 +42,7 @@ func loadProductPool(run *runner.Run) error {
 	products := []production.Product{}
 	productQuery := db.Query(&products)
 	productQuery.Select(productQuery.ID, productQuery.Name, productQuery.Price,
-		productQuery.FinalPrice, productQuery.Status).
+		productQuery.FinalPrice, productQuery.Status, productQuery.Origin).
 		CompanyID.Equals(run.UserToken.CompanyID).Status.Equals(1)
 	if err := productQuery.Exec(); err != nil {
 		return core.Err("error al consultar los productos:", err)
@@ -50,10 +50,11 @@ func loadProductPool(run *runner.Run) error {
 
 	// Only products the sale handler will price above zero. It recomputes every line from
 	// FinalPrice and ignores the prices sent in the payload, so a product priced at 0 there would
-	// book a line that charges nothing.
+	// book a line that charges nothing. The pool is restocked by purchase orders, which refuse a
+	// product the company makes (the dining module's dishes), so those stay out.
 	eligibleProducts := make([]production.Product, 0, len(products))
 	for _, product := range products {
-		if product.ID > 0 && product.FinalPrice > 0 {
+		if product.ID > 0 && product.FinalPrice > 0 && product.Origin != production.ProductOriginMade {
 			eligibleProducts = append(eligibleProducts, product)
 		}
 	}

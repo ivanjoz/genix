@@ -78,8 +78,8 @@ const saasCompanyID = 1
 
 // Rutas del módulo SYSTEM (Empresas, Server Panel, Acciones Cron). Administran la plataforma
 // entera —no un tenant— así que se restringen a la company dueña del SaaS. Quedan fuera a
-// propósito: "company-parameters" (es "Mi Empresa", la usa cada tenant), "p-company-names-by-ids"
-// (pública, previa al login) y "system-parameters" (particionada por company, la usa el POS).
+// propósito: "company-parameters" (es "Mi Empresa", la usa cada tenant) y "p-company-names-by-ids"
+// (pública, previa al login).
 var saasOnlyRoutes = map[string]bool{
 	"GET.empresas":                    true,
 	"POST.company":                    true,

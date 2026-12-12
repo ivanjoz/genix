@@ -33,39 +33,6 @@ export const makeEmptyRecipeSupply = (): IProductionSupply => ({ SupplyID: 0, Qu
 
 export const makeEmptyRecipeLabor = (): IProductionLabor => ({ LaborTypeID: 0, Minutes: 0 })
 
-// The parts of a stock row the supply average reads (IProductStock of products-stock).
-export interface ISupplyStockRow {
-  ProductID: number
-  Quantity: number
-  SubQuantity: number
-  DetailQuantity?: number
-  DetailSubQuantity?: number
-  SubDivisor?: number
-  StockValue?: number
-}
-
-// The average cost of one whole unit of each supply over every warehouse: Σ StockValue ÷ Σ units
-// held. A supply with no units or no value has no entry, so its recipe lines show "sin costo". The
-// close values the real consumption at each row's own value; this is only the form's estimate.
-export const supplyAverageCosts = (stockRows: ISupplyStockRow[]): Map<number, number> => {
-  const totalsBySupplyID = new Map<number, { units: number, value: number }>()
-  for (const stockRow of stockRows) {
-    // Every row carries its own divisor, so a refined sub-unit reads correctly on old rows.
-    const divisor = quantityDivisorOf(stockRow.SubDivisor)
-    const units = (stockRow.Quantity || 0) + (stockRow.DetailQuantity || 0)
-      + ((stockRow.SubQuantity || 0) + (stockRow.DetailSubQuantity || 0)) / divisor
-    const totals = totalsBySupplyID.get(stockRow.ProductID) || { units: 0, value: 0 }
-    totals.units += units
-    totals.value += stockRow.StockValue || 0
-    totalsBySupplyID.set(stockRow.ProductID, totals)
-  }
-  const averageCostBySupplyID = new Map<number, number>()
-  for (const [supplyID, totals] of totalsBySupplyID) {
-    if (totals.units > 0 && totals.value > 0) averageCostBySupplyID.set(supplyID, totals.value / totals.units)
-  }
-  return averageCostBySupplyID
-}
-
 export const recipeSupplyQuantity = (recipeSupply: IProductionSupply): Quantity =>
   unpackQuantityLine(recipeSupply.Quantity)
 

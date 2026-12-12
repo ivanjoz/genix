@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ISalesPlanning, ISeasonalityCurve } from '#services/sales/sales-plan.svelte.ts'
 import {
-	DEFAULT_SALES_PLAN_PULL_PERCENT, SALES_PLAN_PULL_HALF_DAYS, planPullWeight, planWeekOfDay, planWeekQuantities, plannedDailyUnits,
+	COMPANY_FLAG_SALES_PLAN_PULL, SALES_PLAN_PULL_HALF_DAYS, planPullWeight, planWeekOfDay, planWeekQuantities, plannedDailyUnits,
 	pullForecastTowardPlan, salesPlanPullOf, sharesOf,
 } from './sales-plan.ts'
 
@@ -39,10 +39,10 @@ describe('plannedDailyUnits', () => {
 })
 
 describe('salesPlanPullOf', () => {
-	it('reads the parameter in percent, the default without one, and 0 as off', () => {
-		expect(salesPlanPullOf()).toBe(DEFAULT_SALES_PLAN_PULL_PERCENT / 100)
-		expect(salesPlanPullOf({ Value: 40 })).toBe(0.4)
-		expect(salesPlanPullOf({ Value: 0 })).toBe(0)
+	it('reads the company flag in percent, and no pull when it is unset', () => {
+		expect(salesPlanPullOf(undefined)).toBe(0)
+		expect(salesPlanPullOf([{ ID: 7, Value: 40 }])).toBe(0)
+		expect(salesPlanPullOf([{ ID: COMPANY_FLAG_SALES_PLAN_PULL, Value: 40 }])).toBe(0.4)
 	})
 })
 

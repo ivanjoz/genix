@@ -10,15 +10,13 @@ description_en: >-
   cart with quantity, choose the warehouse and cash account, sell in soles or dollars
   (converting prices with the company's or BCRP's sell exchange rate), assign an existing customer
   or register a walk-in one, generate the sale order with payment and/or delivery
-  actions, and reprint the thermal ticket from this device's sale history. A separate
-  Settings view edits two sales parameters.
+  actions, and reprint the thermal ticket from this device's sale history.
 description_es: >-
   Punto de venta (POS). Buscar productos en stock por nombre o número de serie,
   agregarlos al carrito con cantidad, elegir el almacén y la caja, vender en soles o en
   dólares (convirtiendo precios con el tipo de cambio de venta de la empresa o del BCRP), asignar un
   cliente existente o registrar uno nuevo, generar la orden de venta con las acciones de
-  pago y/o entrega, e imprimir el ticket desde el historial de ventas de este equipo. Una
-  vista de Configuración aparte edita dos parámetros de ventas.
+  pago y/o entrega, e imprimir el ticket desde el historial de ventas de este equipo.
 ---
 
 # Point of Sale (Punto de Venta)
@@ -32,7 +30,7 @@ collects payment now and/or removes stock now, choose the currency (`moneda`: so
 dollars), optionally attach a customer, and generate the order (`Generar`). Right after
 generating, the side panel switches to **Historial**, where the sale's thermal ticket
 (`ticket`) can be printed. Open it from **Commercial (Comercial) → Sales (Ventas) → Point of Sale
-(Punto de Venta)**. Internally the page's own title/tabs read **Ventas** / **Configuración**.
+(Punto de Venta)**. Internally the page's own title reads **Ventas**.
 
 This page only creates new sale orders. It does not own the order's later lifecycle —
 confirming a pending payment/delivery afterward, canceling an order, or reviewing sales
@@ -529,28 +527,10 @@ print button opens the ticket preview; choose **58 mm** or **80 mm** paper and p
 - Search terms: `ticket`, `reimprimir`, `impresora térmica`, `historial de ventas`, `nota de venta`,
   `58 mm`, `80 mm`.
 
-<!-- DOC-ID: capability.configure-sales-parameters -->
-## Sales settings (Vista Configuración)
-
-The **Configuración** tab reuses the shared company-parameter editor to store two sales-related
-parameters: **Separar proceso de venta** (a multiselect with options **Cobro** and **Entrega de
-Producto**) and **Permitir cobro parcial** (a checkbox). Both are saved to the company through
-the same access as the rest of this page.
-
-### Limitations (Limitaciones)
-
-Saving these parameters currently has no observable effect on the **Ventas** view: the
-"Separar proceso de venta" value is read into a computed flag but that flag is not used anywhere
-else in the page, and "Permitir cobro parcial" is not read anywhere in the frontend. Do not tell
-users that toggling these settings currently changes how products are sold, how payment/
-delivery are separated, or whether partial payment becomes possible — as of this review neither
-setting changes anything besides its own stored value.
-
 <!-- DOC-ID: rules -->
 ## Cross-capability business rules (Reglas generales)
 
-- This route, and the `sale-order` and `system-parameters` calls it
-  makes, are gated by a dedicated **"Punto de Venta"** access entry in the access catalog — it
+- This route, and the `sale-order` calls it makes, are gated by a dedicated **"Punto de Venta"** access entry in the access catalog — it
   is not open to every authenticated user the way some other pages are.
 - Status only ever advances: **Pagado** can only be added from Generado(1) or Entregado(3);
   **Entregado** can only be added from Generado(1) or Pagado(2); the combination of both lands
@@ -640,7 +620,7 @@ files:
   - path: frontend/routes/sales/sale_order_create/+page.svelte
     role: page
     hash: sha256:ec5ec95e2dc313f8a1624daa2b6600938a730ad8430e7262073d8f77539c68cf
-    supports: [page-purpose, concepts, capability.search-add-products, capability.manage-cart, capability.warehouse-cash-selection, capability.assign-client, capability.choose-invoice-series, capability.sale-currency, capability.set-payment-delivery, capability.sale-history-ticket, capability.configure-sales-parameters, troubleshooting]
+    supports: [page-purpose, concepts, capability.search-add-products, capability.manage-cart, capability.warehouse-cash-selection, capability.assign-client, capability.choose-invoice-series, capability.sale-currency, capability.set-payment-delivery, capability.sale-history-ticket, troubleshooting]
   - path: frontend/routes/sales/sale_order_create/SaleProductCard.svelte
     role: user-interface
     hash: sha256:5004dfd6fff44b8925c75713a701390a4401ff132c2a4000a901026eefea4ae1
@@ -705,18 +685,6 @@ files:
     role: shared-domain
     hash: sha256:6cc31cb3b2acc93150884c4ceb3290384c8e786857dcc27f21b20e3c6e3d6d34
     supports: [capability.warehouse-cash-selection, capability.sale-currency]
-  - path: frontend/services/services/system-parameters.svelte.ts
-    role: frontend-service
-    hash: sha256:7b830ff50daceb76d6491dec4482a99ae1c90d5a76b7e0444117e48c0eaf4355
-    supports: [capability.configure-sales-parameters]
-  - path: frontend/services/system-paremeters.ts
-    role: shared-domain
-    hash: sha256:4834c646fb7fc71d36370aa8620f42d8e51906fe9ff5dd81494d3a8cb8de6d73
-    supports: [capability.configure-sales-parameters]
-  - path: frontend/domain-components/SystemParametersEditor.svelte
-    role: user-interface
-    hash: sha256:b5c40567da967fb2d533248429c2e09fc6d912206aecab0fe046c29017778489
-    supports: [capability.configure-sales-parameters]
   - path: frontend/routes/company/configuration/+page.svelte
     role: user-interface
     hash: sha256:46cd5a24d7dac4d50583401399892a830ceb8085ade7e3ecae766df0c0820e42

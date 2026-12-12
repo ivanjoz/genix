@@ -347,9 +347,21 @@ icon = "icon-[fa--money]"
 
 [[pages]]
 route = "finance/cash-flow"
-name = "Cash Flow|Flujo de Caja"
+name = "Projected Cash Flow|Flujo de Caja Proyectado"
 icon = "icon-[fa--line-chart]"
-description = "Proyecta el saldo de caja de cada sede y de la empresa día a día para las próximas 13 semanas: cobros, pagos, planilla, impuestos, cuotas de préstamos y entradas planificadas, con alertas de los datos que faltan."
+description = "Proyecta el saldo de caja de cada sede y de la empresa día a día para las próximas 13 semanas: cobros, pagos, planilla, impuestos, cuotas de préstamos y movimientos planificados, con alertas de los datos que faltan."
+
+[[pages]]
+route = "finance/receivables-payables"
+name = "Receivables & Payables|Por Pagar y Cobrar"
+icon = "icon-[fa--calendar]"
+description = "Calendario de lo que falta cobrar y pagar, día por día: ventas por cobrar, compras y gastos por pagar agrupados por proveedor, activos, cuotas de préstamos, planilla e impuestos, con lo vencido y los documentos sin fecha de vencimiento."
+
+[[pages]]
+route = "finance/planned-movements"
+name = "Planned Movements|Movimientos Planificados"
+icon = "icon-[fa--calendar-check-o]"
+description = "Registra los movimientos puntuales que ningún documento ni regla predice (inversiones, dividendos, aportes de capital, otros ingresos y salidas) para que el flujo de caja proyectado los sume."
 
 [[pages]]
 route = "finance/loans"

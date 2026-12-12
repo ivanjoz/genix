@@ -12,7 +12,6 @@ import { formatN, wordInclude } from '#libs/helpers.ts';
 import Button from '#components/buttons/Button.svelte';
 
 import CheckboxOptions from '#components/form/CheckboxOptions.svelte';
-import SystemParametersEditor from '#domain/SystemParametersEditor.svelte';
 import { CajasService, type ICashBank } from '#routes/finance/cash-banks/cajas.svelte.ts';
 import { getWarehouseProductStock, type IProductStock, type IProductStockDetail } from '#routes/logistics/products-stock/stock-movement.ts';
 import { TILL_IDENTITY_DOC_OPTIONS, deriveIdentityDocType } from '#services/crm/identity-doc.ts';
@@ -93,9 +92,6 @@ import {
     { ID: CURRENCY_USD, Name: `${tr("Dollars|Dólares")} ${exchangeRateTag}`.trim() },
   ]);
 
-  // Computed
-  const separarProcesoVenta = $derived(companyGlobalInfo.systemParametersMap.get(1)?.ValueInts || []);
-  const isSeparadoProceso = $derived(separarProcesoVenta.includes(2));
   const clientModeOptions = [
     { ID: 1, Name: "Selecionar Cliente" },
     { ID: 2, Name: "Registrar Cliente" },
@@ -491,10 +487,7 @@ import {
   />
 {/snippet}
 
-<Page title="Ventas"
-  options={[{ id: 1, name: "Ventas" }, { id: 2, name: "Configuración" }]}
->
-  {#if ui.state.pageOptionSelected === 1}
+<Page title="Ventas">
     <div class="flex h-full gap-20">
       <!-- Main Content -->
       <div class="flex-1 flex flex-col min-w-0 relative">
@@ -777,11 +770,6 @@ import {
       {/if}
       </LayerStatic>
     </div>
-  {:else if ui.state.pageOptionSelected === 2}
-    <div class="flex justify-center py-24">
-      <SystemParametersEditor />
-    </div>
-  {/if}
 
   <SaleTicketModal id={TICKET_MODAL_ID} row={saleToPrint} context={ticketContext} />
 </Page>

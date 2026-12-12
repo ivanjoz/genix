@@ -11,12 +11,13 @@ const DAILY_PRODUCT_STOCK_MAX_DAYS = 400
  * of the requests'. With GET.products-stock it feeds closingStockSeries (#core/stock-closing.ts).
  */
 export const fetchDailyProductStockFiles = async (fromDay: number, toDay: number): Promise<FrameFilesResult> => {
-	const result: FrameFilesResult = { snapshot: 0, files: [] }
+	const result: FrameFilesResult = { snapshot: 0, files: [], hasChanges: false }
 	for (let chunkFromDay = fromDay; chunkFromDay <= toDay; chunkFromDay += DAILY_PRODUCT_STOCK_MAX_DAYS) {
 		const chunkToDay = Math.min(chunkFromDay + DAILY_PRODUCT_STOCK_MAX_DAYS - 1, toDay)
 		const chunk = await GETFrameFiles('daily-product-stock', 'daily-product-stock', { fromKey: chunkFromDay, toKey: chunkToDay })
 		result.snapshot = result.snapshot === 0 ? chunk.snapshot : Math.min(result.snapshot, chunk.snapshot)
 		result.files.push(...chunk.files)
+		result.hasChanges ||= chunk.hasChanges
 	}
 	return result
 }

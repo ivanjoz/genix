@@ -8,7 +8,7 @@ import (
 
 // CashFlowEntry is a planned one-off movement the forecast cannot derive from any record or rule:
 // a capital expenditure, a dividend, a capital contribution (plan/CASH_FLOW_FORECAST_PLAN.md §10).
-// Edited in the cash flow page's Planned tab. An entry whose date has passed stops counting.
+// Edited in the Planned Movements page (finance/planned-movements). An entry whose date has passed stops counting.
 type CashFlowEntry struct {
 	db.TableStruct[CashFlowEntryTable, CashFlowEntry]
 	CompanyID int32 `cb:"1"`

@@ -7,7 +7,7 @@ import (
 	configTypes "app/config/types"
 	"app/core"
 	"app/db"
-	hr "app/hr/types"
+	sales "app/sales/types"
 	"app/seeds/runner"
 	"time"
 )
@@ -34,36 +34,44 @@ var sunatDueDays2026 = map[int16][accountingTypes.TaxDueColumns]int{
 	2612: {18, 19, 20, 20, 21, 21, 22, 22, 25, 25, 26},
 }
 
-// seedTaxDueCalendar stores the transcribed SUNAT schedule through the production handler. Periods
-// already stored are left alone: the SaaS admin may have corrected them.
+// sunatDueDaysOf turns a period's days of the month into UnixDays. The deadlines fall in the month
+// after the period: December's in January of the next year.
+func sunatDueDaysOf(period int16, daysOfMonth [accountingTypes.TaxDueColumns]int) []int16 {
+	dueYear, dueMonth := 2000+int(period/100), time.Month(period%100)+1
+	if dueMonth > time.December {
+		dueYear, dueMonth = dueYear+1, time.January
+	}
+	dueDays := []int16{}
+	for _, dayOfMonth := range daysOfMonth {
+		dueDays = append(dueDays, int16(time.Date(dueYear, dueMonth, dayOfMonth, 0, 0, 0, 0, time.UTC).Unix()/86400))
+	}
+	return dueDays
+}
+
+// seedTaxDueCalendar stores the transcribed SUNAT schedule through the production handler, as the
+// platform's tax due-date calendar events. Periods already stored are left alone: the SaaS admin may
+// have corrected them.
 func seedTaxDueCalendar(run *runner.Run) error {
-	stored := []accountingTypes.TaxDueCalendar{}
+	stored := []sales.CalendarEvent{}
 	query := db.Query(&stored)
-	query.CountryID.Equals(hr.CountryIDPeru)
+	query.Select(query.Info, query.EventType).CompanyID.Equals(sales.CalendarGlobalCompanyID)
 	if err := query.Exec(); err != nil {
 		return core.Err("No se pudo leer el calendario tributario:", err)
 	}
 	storedPeriods := core.SliceSet[int16]{}
-	for _, calendar := range stored {
-		storedPeriods.Add(calendar.Period)
+	for _, event := range stored {
+		if event.EventType == sales.CalendarEventTaxDue && event.Info != nil {
+			storedPeriods.Add(event.Info.TaxPeriod)
+		}
 	}
 
-	missing := []accountingTypes.TaxDueCalendar{}
+	missing := []sales.CalendarEvent{}
 	for period, daysOfMonth := range sunatDueDays2026 {
 		if storedPeriods.Include(period) {
 			continue
 		}
-		// The deadlines fall in the month after the period: December's in January of the next year.
-		dueYear, dueMonth := 2000+int(period/100), time.Month(period%100)+1
-		if dueMonth > time.December {
-			dueYear, dueMonth = dueYear+1, time.January
-		}
-		calendar := accountingTypes.TaxDueCalendar{Period: period, Status: 1}
-		for _, dayOfMonth := range daysOfMonth {
-			dueDate := time.Date(dueYear, dueMonth, dayOfMonth, 0, 0, 0, 0, time.UTC)
-			calendar.DueDays = append(calendar.DueDays, int16(dueDate.Unix()/86400))
-		}
-		missing = append(missing, calendar)
+		missing = append(missing, sales.CalendarEvent{Status: 1,
+			Info: &sales.CalendarEventInfo{TaxPeriod: period, TaxDueDays: sunatDueDaysOf(period, daysOfMonth)}})
 	}
 	if len(missing) > 0 {
 		if err := runner.CallAs(run.UserToken, "POST.tax-due-calendar", accounting.PostTaxDueCalendar, nil, missing, nil); err != nil {

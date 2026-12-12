@@ -298,6 +298,7 @@ func PostPurchaseOrder(req *core.HandlerArgs) core.HandlerResponse {
 	record.Week = currentSemana.Code
 	// La deuda inicial corresponde al monto total: cada Pago la reduce hasta llegar a 0.
 	record.DebtAmount = record.TotalAmount
+	record.StampPaymentStatus()
 	if express.ExpressEntry {
 		record.DeliveryDate = todayFecha
 	}
@@ -556,6 +557,7 @@ func applyPurchaseOrderActionIn(
 		}
 
 		orderCurrent.DebtAmount -= payload.Amount
+		orderCurrent.StampPaymentStatus()
 		orderCurrent.Updated = now
 		orderCurrent.UpdatedBy = req.User.ID
 		if isSameDayPayment {
@@ -563,7 +565,7 @@ func applyPurchaseOrderActionIn(
 		}
 
 		if err := db.UpdateIn(transaction, &[]types.PurchaseOrder{*orderCurrent},
-			q.Status, q.DebtAmount, q.Updated, q.UpdatedBy, q.Period, q.SameDayCashBankID,
+			q.Status, q.DebtAmount, q.PaymentStatus, q.Updated, q.UpdatedBy, q.Period, q.SameDayCashBankID,
 		); err != nil {
 			return core.Err("Error al actualizar la deuda de la orden de compra.", err)
 		}

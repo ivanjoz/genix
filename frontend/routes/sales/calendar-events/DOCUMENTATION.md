@@ -42,8 +42,10 @@ payments.
   **Commercial date (Fecha comercial)**.
 - The **Scope (Alcance)** column says whose event it is: **Global** for the national holidays shared
   by every company, **Company (Empresa)** for events this company created.
-- Global holidays can be read by every company but only the system super-administrator can create
-  or change them.
+- Global holidays can be read by every company but only the platform's own company can create or
+  change them.
+- A day holds at most one event of each type: a payday and a holiday can share a day, two paydays
+  cannot.
 
 <!-- DOC-ID: capability.create-event -->
 ## Add a company event (Agregar un evento)
@@ -71,8 +73,12 @@ Save with the panel's save button.
 - Missing values are refused with **"Seleccione una fecha."**, **"Seleccione el tipo de evento."** or
   **"Ingrese un nombre."**.
 - An event the company creates always belongs to the company (scope **Empresa**). Only the
-  super-administrator sees the checkbox **Global holiday (every company) (Feriado global (todas las
-  empresas))**, and only while creating a new event.
+  platform's own company sees the checkbox **Global holiday (every company) (Feriado global (todas
+  las empresas))**, and only while creating a new event.
+- A day that already has an event of the chosen type is refused with **"Ya existe un evento de ese
+  tipo en esa fecha:"** followed by the existing event's name. The forecast reads a day's events by
+  type only, so a second one of the same type would change nothing; edit the existing one instead
+  (for example, name it "Día del Padre / Cyber").
 
 ### Result and side effects (Resultado y efectos)
 
@@ -108,6 +114,7 @@ search box above the table filters events by name.
 ### Business rules and rationale (Reglas y razón de negocio)
 
 - Date, type and name can be changed on a company event. Its scope cannot change after it is saved.
+- Moving an event to a day that already has one of the same type is refused, as when adding.
 - A **Global** holiday opens read-only for a company user, with the note that global holidays are
   shared by every company and only the administrator can edit them. Neither save nor delete is
   offered.
@@ -166,8 +173,11 @@ only paydays and holidays from this calendar.
 <!-- DOC-ID: troubleshooting -->
 ## Common problems (Problemas comunes)
 
-- **"Solo el super-administrador puede editar los feriados globales.":** a global holiday cannot be
-  changed by the company. Add a company event instead if the company needs another date.
+- **"Solo la empresa administradora de la plataforma puede editar los feriados globales.":** a global
+  holiday cannot be changed by the company. Add a company event instead if the company needs another
+  date.
+- **"Ya existe un evento de ese tipo en esa fecha:":** the day already has an event of that type.
+  Edit that event, or pick another type or day.
 - **"El nombre del evento no puede superar 120 caracteres.":** shorten the name.
 - **The forecast still warns "Años sin feriados":** the holidays of that year are missing from the
   calendar; the forecast reads that year's holidays as ordinary days.

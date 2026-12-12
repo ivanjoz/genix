@@ -3,11 +3,11 @@
 // the stored state with the days since its last one and fits again only the series that need it,
 // instead of fitting a year of every series again.
 import initForecastEngine, {
-  create, forecast, keys, pendingRefits, refit, setCalendar, update,
+  create, forecast, keys, pendingRefits, refit, setCalendar, silences, update,
 } from '#libs/genix-forecast/genix_forecast.js'
 import { readIndexedDBValue, writeIndexedDBValue } from '#libs/indexeddb-value.ts'
 import {
-  changeCheckSpan, ENGINE_STATE_VERSION, hashSeriesDays, planEngineRun, seriesKeyOf,
+  changeCheckSpan, ENGINE_SILENCE_DAYS, ENGINE_STATE_VERSION, hashSeriesDays, planEngineRun, seriesKeyOf,
   type ICashFlowSeries, type IEngineRunRequest, type IEngineWorkerAnswer, type IStoredEngineState,
 } from './cash-flow-forecast.ts'
 
@@ -58,7 +58,8 @@ const runEngine = async (request: IEngineRunRequest) => {
 
   let state: Uint8Array
   if (plan.mode === 'full' || !stored) {
-    state = create(window.lastDay, {})
+    // The config is stored in the state: incremental runs keep reading silenceDays from it.
+    state = create(window.lastDay, { silenceDays: ENGINE_SILENCE_DAYS })
     state = setCalendar(state, request.calendarDays, request.calendarTypes)
     state = refitSeries(state, series, window.lastDay)
   } else {
@@ -81,6 +82,7 @@ const runEngine = async (request: IEngineRunRequest) => {
 
   const engineForecast = forecast(state, request.horizonDays)
   const finalSeries = seriesOfState(state)
+  const silentSeries = silences(state) as { series: number[], days: number[] }
   const { fromIndex, toIndex } = changeCheckSpan(window.lastDay, window.startDay)
   const toStore: IStoredEngineState = {
     version: ENGINE_STATE_VERSION, lastDay: window.lastDay, state,
@@ -95,6 +97,9 @@ const runEngine = async (request: IEngineRunRequest) => {
       siteIDs: finalSeries.map((oneSeries) => oneSeries.siteID), productIDs: finalSeries.map((oneSeries) => oneSeries.productID),
       firstDay: engineForecast.firstDay, horizon: engineForecast.horizon, values: Array.from(engineForecast.values as ArrayLike<number>),
     },
+    silences: silentSeries.series.map((position, index) => ({
+      siteID: finalSeries[position].siteID, productID: finalSeries[position].productID, days: silentSeries.days[index],
+    })),
   }
 }
 

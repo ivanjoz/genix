@@ -139,6 +139,11 @@ The left column of the page. Each slider recalculates the forecast when released
   the product's.
 - **Intermittency threshold (Umbral de intermitencia):** 1 to 3, default 1.32. A product selling on
   average less often than once every this many days is forecast as intermittent.
+- **Sales plan weight (Peso del plan de ventas):** 0 to 100 %. How much the Sales Plan pulls the
+  forecast toward it. It opens at the company's value, set in **Configuration (Configuración) → My
+  Company (Mi Empresa) → Company Flags (Flags de la Empresa)**, which the Cash Flow also uses; when the
+  company never set it, there is no pull (0 %). Moving the slider here only tries other values on this
+  page and is not saved.
 
 ### Result and side effects (Resultado y efectos)
 

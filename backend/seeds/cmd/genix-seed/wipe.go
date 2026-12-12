@@ -35,7 +35,7 @@ import (
 
 // wipeKeptTables are company-partitioned tables that are not ERP data.
 var wipeKeptTables = []string{
-	"users", "profiles", "parameters", "system_parameters", "company_secrets",
+	"users", "profiles", "parameters", "company_secrets",
 	"credit_usage_company", "credit_usage_user", "credit_history", "usage_log",
 	"webpages", "ecommerce_page_content", "gallery_images",
 }

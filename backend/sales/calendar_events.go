@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 )
 
-// superAdminUserID is the bootstrap user, the only one who writes the global calendar (see
-// grantEveryRouteAccess in main-handlers.go).
-const superAdminUserID = int32(1)
-
-// PostCalendarEvents creates, updates or (ss = 0) deletes one event. IsGlobal targets the shared
-// partition 0, writable only by the super-admin; anyone else writes their own company's partition.
+// PostCalendarEvents creates, updates or (ss = 0) deletes one sales event (types 1–4). IsGlobal
+// targets the platform partition 0, writable only by the SaaS company; anyone else writes their own
+// company's partition. The tax due dates of partition 0 are written by POST.tax-due-calendar.
+//
+// The ID is CalendarEventID(Date, EventType), so an event moved to another day or type changes ID:
+// the new one is written and the old one deleted in the same transaction. Saving onto a day that
+// already has an active event of that type is refused rather than overwriting it.
 func PostCalendarEvents(req *core.HandlerArgs) core.HandlerResponse {
 	event := types.CalendarEvent{}
 	if err := json.Unmarshal([]byte(*req.Body), &event); err != nil {
@@ -21,17 +22,16 @@ func PostCalendarEvents(req *core.HandlerArgs) core.HandlerResponse {
 
 	partitionID := req.User.CompanyID
 	if event.IsGlobal {
-		if req.User.ID != superAdminUserID {
-			return req.MakeErr("Solo el super-administrador puede editar los feriados globales.")
+		if req.User.CompanyID != core.SaasCompanyID {
+			return req.MakeErr("Solo la empresa administradora de la plataforma puede editar los feriados globales.")
 		}
 		partitionID = types.CalendarGlobalCompanyID
 	}
-	event.CompanyID = partitionID
-	event.UpdatedBy = req.User.ID
-	event.Updated = core.SUnixTime()
+	event.CompanyID, event.UpdatedBy, event.Updated, event.Info = partitionID, req.User.ID, core.SUnixTime(), nil
 
+	previousID := event.ID
 	if event.Status == 0 {
-		if event.ID <= 0 {
+		if previousID <= 0 {
 			return req.MakeErr("No se puede eliminar un evento que no se ha guardado.")
 		}
 	} else {
@@ -39,35 +39,53 @@ func PostCalendarEvents(req *core.HandlerArgs) core.HandlerResponse {
 		if err := types.ValidateCalendarEvent(&event); err != nil {
 			return req.MakeErr(err)
 		}
+		event.ID = types.CalendarEventID(event.Date, event.EventType)
 	}
-
-	events := []types.CalendarEvent{event}
-	if event.ID <= 0 {
-		if err := db.Insert(&events); err != nil {
-			return req.MakeErr("Error al registrar el evento:", err)
-		}
-		return req.MakeResponse(events[0])
-	}
-
-	// An update must hit an event of the same partition: the client's ID is not trusted.
-	storedEvents := []types.CalendarEvent{}
-	storedQuery := db.Query(&storedEvents)
-	storedQuery.Select(storedQuery.ID).CompanyID.Equals(partitionID).ID.Equals(event.ID)
-	if err := storedQuery.Exec(); err != nil {
-		return req.MakeErr("Error al obtener el evento:", err)
-	}
-	if len(storedEvents) == 0 {
-		return req.MakeErr("El evento no existe.")
-	}
+	isMove := previousID > 0 && previousID != event.ID
 
 	eventTable := db.TableOf[types.CalendarEvent]()
-	columnsToUpdate := db.Cols(eventTable.Status, eventTable.Updated, eventTable.UpdatedBy)
-	// A delete only changes the status: the event keeps its date, type and name.
-	if event.Status != 0 {
-		columnsToUpdate = append(columnsToUpdate, eventTable.Date, eventTable.EventType, eventTable.Name)
+	statusColumns := db.Cols(eventTable.Status, eventTable.Updated, eventTable.UpdatedBy)
+	err := db.RunTransaction(func(transaction *db.Transaction) error {
+		storedEvents := []types.CalendarEvent{{CompanyID: partitionID, ID: event.ID}}
+		if isMove {
+			storedEvents = append(storedEvents, types.CalendarEvent{CompanyID: partitionID, ID: previousID})
+		}
+		if err := db.LockByKeys(transaction, &storedEvents); err != nil {
+			return core.Err("Error al obtener el evento:", err)
+		}
+		storedByID := map[int32]types.CalendarEvent{}
+		for _, stored := range storedEvents {
+			storedByID[stored.ID] = stored
+		}
+
+		// An edit or a delete must hit a sales event of this partition: the client's ID is not trusted.
+		if previousID > 0 {
+			previous, found := storedByID[previousID]
+			if !found {
+				return core.Err("El evento no existe.")
+			}
+			if previous.EventType == types.CalendarEventTaxDue {
+				return core.Err("Los vencimientos tributarios se editan en Calendario Tributario.")
+			}
+		}
+		if event.Status == 0 {
+			return db.UpdateIn(transaction, &[]types.CalendarEvent{event}, statusColumns...)
+		}
+		if target, found := storedByID[event.ID]; found && target.Status > 0 && event.ID != previousID {
+			return core.Err("Ya existe un evento de ese tipo en esa fecha:", target.Name)
+		}
+
+		if err := db.UpsertIn(transaction, &[]types.CalendarEvent{event}); err != nil {
+			return core.Err("Error al guardar el evento:", err)
+		}
+		if isMove {
+			movedFrom := types.CalendarEvent{CompanyID: partitionID, ID: previousID, Updated: event.Updated, UpdatedBy: event.UpdatedBy}
+			return db.UpdateIn(transaction, &[]types.CalendarEvent{movedFrom}, statusColumns...)
+		}
+		return nil
+	})
+	if err != nil {
+		return req.MakeErr(err)
 	}
-	if err := db.Update(&events, columnsToUpdate...); err != nil {
-		return req.MakeErr("Error al guardar el evento:", err)
-	}
-	return req.MakeResponse(events[0])
+	return req.MakeResponse(event)
 }

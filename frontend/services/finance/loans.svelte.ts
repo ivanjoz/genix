@@ -58,7 +58,11 @@ export class LoansService extends GetHandler<ILoan> {
   handler(result: ILoan[]): void {
     this.loans = (result || [])
       .filter((loan) => loan.ss > 0)
-      .map((loan) => ({ ...loan, Installments: loan.Installments || [] }))
+      // A JSON response omits zero fields (colbin sends them): an installment without fees or
+      // payments would otherwise add up to NaN, and a loan without a rate would skip its warning.
+      .map((loan) => ({ ...loan, AnnualRate: loan.AnnualRate || 0, Installments: (loan.Installments || []).map((installment) => ({ ...installment,
+        Principal: installment.Principal || 0, Interest: installment.Interest || 0,
+        Fees: installment.Fees || 0, PaidAmount: installment.PaidAmount || 0 })) }))
       .sort((left, right) => left.ss - right.ss || right.DisbursementDate - left.DisbursementDate)
   }
 

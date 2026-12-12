@@ -1,5 +1,6 @@
 import { getFechaUnix } from '@genix/ui/utilities'
 import type { FrameFileRows } from '@genix/ui/cache'
+import { extractError } from '@genix/ui/http'
 import { Env } from '#core/env.ts'
 import { closingStockSeries, isStockNewerThanFrame, type SiteProductStockSeries } from '#core/stock-closing.ts'
 import { fetchDailyProductStockFiles } from '#services/logistics/daily-product-stock.ts'
@@ -12,8 +13,7 @@ import { ProductStockSimpleService } from '#routes/logistics/products-stock/stoc
 import { BcrpDefaultRates } from '#routes/finance/exchange-rate/exchange-rate.svelte.ts'
 import { EXCHANGE_RATE_MAX_AGE_DAYS, calendarMonthKeys, latestSellRate } from '#routes/finance/exchange-rate/exchange-rate.ts'
 import { SalesPlanningService } from '#services/sales/sales-plan.svelte.ts'
-import { saveSystemParameters, type ISystemParameter } from '#services/services/system-parameters.svelte.ts'
-import { SALES_PLAN_PULL_PARAMETER_ID, plannedDailyUnits, salesPlanPullOf } from '#core/sales-plan.ts'
+import { plannedDailyUnits, salesPlanPullOf } from '#core/sales-plan.ts'
 import {
 	MIN_FIT_DAYS, buildForecastSeries, unitPriceInSoles, clipWindowToFirstSale, firstSaleDayOf, forecastRowsOf, forecastWarnings, forecastWindowOf, packForecastRequest, parseForecastParams,
 	rowsPulledTowardPlan,
@@ -43,7 +43,8 @@ export class SalesForecastState {
 	/** The engine's rows, then bent toward the sales plan: the plan's pull needs no new fit. */
 	private engineRows: IForecastRow[] = []
 	rows: IForecastRow[] = $state.raw([])
-	/** The sales plan's pull in percent, for the whole company (system parameter, read by the cash flow too). */
+	/** The sales plan's pull in percent. Loaded from the company flag (the cash flow reads it too); the
+	 * slider only tries other values on this page, the stored one is edited in Company Configuration. */
 	planPull = $state({ percent: 0 })
 	warnings: IForecastWarning[] = $state.raw([])
 
@@ -99,7 +100,7 @@ export class SalesForecastState {
 				this.products.fetch(), this.categories.fetch(), this.warehouses.fetch(), companyGlobalInfo.fetch(),
 				this.salesPlanning.fetch(),
 			])
-			this.planPull = { percent: Math.round(salesPlanPullOf(companyGlobalInfo.systemParametersMap.get(SALES_PLAN_PULL_PARAMETER_ID)) * 100) }
+			this.planPull = { percent: Math.round(salesPlanPullOf(companyGlobalInfo.company.FlagValues) * 100) }
 			const [saleFiles, stockSeries] = await Promise.all([
 				fetchSaleQuantityFiles(window.startDay, window.lastDay),
 				this.readStockSeries(window.startDay - 1, today),
@@ -120,7 +121,8 @@ export class SalesForecastState {
 		} catch (loadError) {
 			console.error('[sales-forecast] load failed', loadError)
 			this.status = 'error'
-			this.errorMessage = loadError instanceof Error ? loadError.message : String(loadError)
+			// A failed request rejects with the server's response, not an Error.
+			this.errorMessage = loadError instanceof Error ? loadError.message : extractError(loadError)
 		}
 	}
 
@@ -186,19 +188,14 @@ export class SalesForecastState {
 
 	private stockTodayOf = (siteID: number, productID: number) => this.stockTodayBySiteProduct.get(`${siteID}_${productID}`) || 0
 
-	/** The engine's rows bent toward the sales plan by the current pull. */
-	private applyPlanPull() {
+	/** The engine's rows bent toward the sales plan by the current pull; the slider calls it without a new fit. */
+	applyPlanPull() {
+		if (this.status !== 'ready') return
 		const horizon = this.engineRows[0]?.forecast.length || this.params.horizonDays
 		const plannedByProduct = plannedDailyUnits(this.salesPlanning.plans, this.salesPlanning.curvesMap, this.window.lastDay + 1, horizon)
 		const categoryIDOfProduct = (productID: number) => this.products.recordsMap.get(productID)?.CategoryIDs?.[0] || 0
 		this.rows = rowsPulledTowardPlan(this.engineRows, plannedByProduct, this.planPull.percent / 100, categoryIDOfProduct, this.stockTodayOf)
 		this.refreshWarnings()
-	}
-
-	/** Saves the pull for the whole company and bends the forecast again, without a new fit. */
-	async savePlanPull() {
-		await saveSystemParameters([{ ID: SALES_PLAN_PULL_PARAMETER_ID, Value: this.planPull.percent } as ISystemParameter])
-		if (this.status === 'ready') this.applyPlanPull()
 	}
 
 	private refreshWarnings() {

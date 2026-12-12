@@ -1,13 +1,12 @@
 import { isMemoTaxGroup } from '#core/tax-groups.ts'
 import { nextPeriod, periodFirstDay, periodLastDay, periodOfDay, previousPeriod } from '#routes/hr/payroll/payroll.ts'
 import { TAX_REGIME_NRUS } from '#routes/company/configuration/company-tax.ts'
-import type { ITaxDueCalendar } from '#services/accounting/tax-due-calendar.svelte.ts'
 import type {
   ICashFlowCommitment, ICashFlowExpense, ICashFlowOldPayable, ICashFlowServerWarning, ICashFlowTaxOutlook, ICashFlowTaxPeriod,
   IManualCashMovement, IPayrollCashProjection,
 } from '#services/finance/cash-flow.svelte.ts'
 import type { ILoan } from '#services/finance/loans.svelte.ts'
-import type { ICalendarEvent } from '#services/sales/calendar-events.svelte.ts'
+import type { ICalendarEvent, ICalendarEventInfo } from '#services/sales/calendar-events.svelte.ts'
 import { CASH_FLOW_LAYER_KNOWN, CASH_FLOW_LAYER_SCHEDULED, CURRENCY_USD } from './cash-flow.ts'
 import { DOCUMENT_WINDOW_DAYS, KIND_ASSET_OPEN, KIND_EXPENSE_OPEN, KIND_PURCHASE_ORDER_OPEN, KIND_SCHEDULED_EXPENSE_OPEN,
   type ICashDocumentRow, type ITaxRules } from './cash-flow-documents.ts'
@@ -22,7 +21,7 @@ import { makeWarning } from './cash-flow-warnings.ts'
 // Streams of the backend's numbering (CashFlowStream* in backend finance/types/cash_flow.go history).
 export const STREAM_EXPENSE_SCHEDULE = 5
 export const STREAM_PAYROLL_NET_PAY = 6
-export const STREAM_PAYROLL_CTS = 7
+/** The contributions and the CTS share one row: both are deposits made for the workers. */
 export const STREAM_PAYROLL_CONTRIBUTION = 8
 export const STREAM_LOAN_INSTALLMENT = 9
 
@@ -46,7 +45,7 @@ const PCGE_OTHER_STAFF_PAYABLE = 419
 const PCGE_LOANS_RECEIVED = 451
 /** Nuevo RUS monthly cuota by category, cents (backend config NrusMonthlyQuotaCents). */
 const NRUS_MONTHLY_QUOTA_CENTS: Record<number, number> = { 1: 2000, 2: 5000 }
-/** SUNAT's column for the buenos contribuyentes / UESP in ITaxDueCalendar.DueDays. */
+/** SUNAT's column for the buenos contribuyentes / UESP in ICalendarEventInfo.TaxDueDays. */
 const TAX_DUE_GOOD_TAXPAYER_COLUMN = 10
 
 /** The closed periods whose taxes the page checks. */
@@ -83,7 +82,8 @@ export interface ICommitmentsInput {
   /** The window's last day: later commitments are left out. */
   endDay: number
   company: ICommitmentsCompany
-  taxDueCalendars: ITaxDueCalendar[]
+  /** The global tax due-date events (companyGlobalInfo.taxDueCalendars). */
+  taxDueCalendars: ICalendarEvent[]
   calendarEvents: ICalendarEvent[]
   schedules: ICommitmentsSchedule[]
   scheduledExpenses: ICashFlowExpense[]
@@ -142,14 +142,14 @@ export function nthBusinessDay(period: number, nth: number, holidays: Set<number
 }
 
 /** The SUNAT due day of a period's calendar for the company, 0 when its column has none. */
-export function calendarDueDay(calendar: ITaxDueCalendar, ruc: string, isGoodTaxpayer: boolean): number {
+export function calendarDueDay(schedule: ICalendarEventInfo, ruc: string, isGoodTaxpayer: boolean): number {
   let column = TAX_DUE_GOOD_TAXPAYER_COLUMN
   if (!isGoodTaxpayer) {
     const lastDigit = ruc.at(-1) || ''
     if (lastDigit < '0' || lastDigit > '9') return 0
     column = Number(lastDigit)
   }
-  return calendar.DueDays?.[column] || 0
+  return schedule.TaxDueDays?.[column] || 0
 }
 
 /**
@@ -223,11 +223,12 @@ export function buildCommitments(input: ICommitmentsInput): ICommitments {
 
   // The SUNAT deadline of a period; without a calendar row, the 15th of the following month. Several
   // taxes share a period, so its warning is raised once.
-  const calendarByPeriod = new Map(input.taxDueCalendars.filter((calendar) => calendar.ss > 0).map((calendar) => [calendar.Period, calendar]))
+  const scheduleByPeriod = new Map(input.taxDueCalendars.filter((event) => event.ss > 0 && event.Info)
+    .map((event) => [event.Info!.TaxPeriod, event.Info!]))
   const periodsWithoutCalendar = new Set<number>()
   const taxDueDay = (period: number) => {
-    const calendar = calendarByPeriod.get(period)
-    const dueDay = calendar ? calendarDueDay(calendar, company.RUC || '', company.IsGoodTaxpayer) : 0
+    const schedule = scheduleByPeriod.get(period)
+    const dueDay = schedule ? calendarDueDay(schedule, company.RUC || '', company.IsGoodTaxpayer) : 0
     if (dueDay > 0) return dueDay
     if (!periodsWithoutCalendar.has(period)) {
       periodsWithoutCalendar.add(period)
@@ -326,7 +327,7 @@ function addPayrollCommitments(rows: IPayrollCashProjection[], dating: IPayrollD
     let stream = STREAM_PAYROLL_NET_PAY, label = `${periodLabel} · neto`, dueDate = payday
     if (row.Kind === PAYROLL_CASH_KIND_CTS) {
       // The CTS is deposited by the 15th of May and November, from the month's payslip.
-      stream = STREAM_PAYROLL_CTS, label = `${periodLabel} · CTS`, dueDate = periodFirstDay(row.Period) + 14
+      stream = STREAM_PAYROLL_CONTRIBUTION, label = `${periodLabel} · CTS`, dueDate = periodFirstDay(row.Period) + 14
     } else if (row.Kind === PAYROLL_CASH_KIND_CONTRIBUTION) {
       stream = STREAM_PAYROLL_CONTRIBUTION, label = `${periodLabel} · ${row.SourceID}`
       dueDate = row.SourceID === PCGE_AFP_PAYABLE ? nthBusinessDay(nextPeriod(row.Period), 5, dating.holidays)

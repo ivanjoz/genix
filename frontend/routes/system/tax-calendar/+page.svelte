@@ -10,29 +10,32 @@
   import type { ITableColumn } from '#components/vTable/types.ts'
   import { tr } from '#core/store.svelte.ts'
   import { formatTime } from '#libs/helpers.ts'
-  import {
-    postTaxDueCalendar, type ITaxDueCalendar,
-  } from '#services/accounting/tax-due-calendar.svelte.ts'
+  import { postTaxDueCalendar } from '#services/accounting/tax-due-calendar.svelte.ts'
   import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
+  import type { ICalendarEvent, ICalendarEventInfo } from '#services/sales/calendar-events.svelte.ts'
   import {
     formatTaxPeriod, nextTaxPeriod, TAX_DUE_COLUMN_LABELS, TAX_DUE_COLUMNS, taxCalendarFormProblem,
   } from './tax-calendar.ts'
 
   // SaaS only: SUNAT's monthly due-date schedule every company's cash flow forecast dates its taxes
   // with. Transcribed from sunat.gob.pe/orientacion/cronogramas/<year>/cObligacionMensual<year>.html,
-  // never computed: decreed non-working days move the dates.
+  // never computed: decreed non-working days move the dates. Each period is a global calendar event;
+  // the form edits its Info and the server derives the event's Date and ID from the period.
   const ui = useUI()
   const CALENDAR_MODAL_ID = 43
   companyGlobalInfo.fetch()
 
-  let calendarForm = $state({ Period: 0, DueDays: [], ss: 1 } as unknown as ITaxDueCalendar)
+  let calendarForm = $state({ TaxPeriod: 0, TaxDueDays: [] } as ICalendarEventInfo)
   let isStoredPeriod = $state(false)
 
-  const openPeriod = (calendar?: ITaxDueCalendar) => {
-    isStoredPeriod = !!calendar
-    calendarForm = calendar
-      ? { ...calendar, DueDays: [...calendar.DueDays] }
-      : { Period: nextTaxPeriod(companyGlobalInfo.taxDueCalendars), DueDays: Array(TAX_DUE_COLUMNS).fill(0), ss: 1 } as ITaxDueCalendar
+  const openPeriod = (taxDueEvent?: ICalendarEvent) => {
+    isStoredPeriod = !!taxDueEvent?.Info
+    calendarForm = taxDueEvent?.Info
+      ? { TaxPeriod: taxDueEvent.Info.TaxPeriod, TaxDueDays: [...taxDueEvent.Info.TaxDueDays] }
+      : {
+        TaxPeriod: nextTaxPeriod(companyGlobalInfo.taxDueCalendars.map((event) => event.Info!)),
+        TaxDueDays: Array(TAX_DUE_COLUMNS).fill(0),
+      }
     ui.openModal(CALENDAR_MODAL_ID)
   }
 
@@ -45,7 +48,7 @@
     }
     showLoading(tr('Saving...|Guardando...'))
     try {
-      await postTaxDueCalendar([{ ...calendarForm, ss: isDelete ? 0 : 1 }])
+      await postTaxDueCalendar([{ Info: calendarForm, ss: isDelete ? 0 : 1 } as ICalendarEvent])
       ui.closeModal(CALENDAR_MODAL_ID)
     } catch (error) {
       notifyFailure(error as string)
@@ -53,11 +56,11 @@
     hideLoading()
   }
 
-  const columns: ITableColumn<ITaxDueCalendar>[] = [
-    { header: 'Period|Periodo', css: 'px-6', highlight: true, getValue: (e) => formatTaxPeriod(e.Period) },
+  const columns: ITableColumn<ICalendarEvent>[] = [
+    { header: 'Period|Periodo', css: 'px-6', highlight: true, getValue: (e) => formatTaxPeriod(e.Info?.TaxPeriod || 0) },
     ...TAX_DUE_COLUMN_LABELS.map((label, column) => ({
       header: label, css: 'px-6 text-center',
-      getValue: (e: ITaxDueCalendar) => String(formatTime(e.DueDays[column], 'd-m')),
+      getValue: (e: ICalendarEvent) => String(formatTime(e.Info?.TaxDueDays[column] || 0, 'd-m')),
     })),
   ]
 </script>
@@ -79,13 +82,13 @@
   onDelete={isStoredPeriod ? () => savePeriod(true) : undefined}
 >
   <div class="grid grid-cols-24 gap-10" aria-label="Tax period due dates form">
-    <Input bind:saveOn={calendarForm} save="Period" type="number" label="Period (YYMM)|Periodo (AAMM)" required={true}
+    <Input bind:saveOn={calendarForm} save="TaxPeriod" type="number" label="Period (YYMM)|Periodo (AAMM)" required={true}
       css="col-span-24 md:col-span-8" disabled={isStoredPeriod} />
     <div class="col-span-24 md:col-span-16 self-end text-fg-muted pb-6">
-      {#if calendarForm.Period % 100 >= 1 && calendarForm.Period % 100 <= 12}{formatTaxPeriod(calendarForm.Period)}{/if}
+      {#if calendarForm.TaxPeriod % 100 >= 1 && calendarForm.TaxPeriod % 100 <= 12}{formatTaxPeriod(calendarForm.TaxPeriod)}{/if}
     </div>
     {#each TAX_DUE_COLUMN_LABELS as label, column}
-      <DateInput bind:saveOn={calendarForm.DueDays} save={column} required={true}
+      <DateInput bind:saveOn={calendarForm.TaxDueDays} save={column} required={true}
         label={column < 10 ? `${tr('RUC ending in|RUC terminado en')} ${column}` : label}
         css="col-span-12 md:col-span-6" />
     {/each}

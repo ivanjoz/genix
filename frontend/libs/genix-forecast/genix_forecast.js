@@ -123,7 +123,7 @@ export function metrics(state) {
 
 /**
  * Series whose refit trigger fired: `{ series: positions, reasons }`, reasons one of "Scenario",
- * "Calendar", "ModelSwitch", "WorseThanNaive", "Period".
+ * "Calendar", "ModelSwitch", "WorseThanNaive", "Period", "Silence".
  * @param {Uint8Array | number[]} state
  * @returns {any}
  */
@@ -223,6 +223,22 @@ export function setCalendar(state, days, types) {
     var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
     return v4;
+}
+
+/**
+ * Series silent on the state's last day (EngineConfig.silenceDays): `{ series: positions, days }`,
+ * days being how long each has gone without sales.
+ * @param {Uint8Array | number[]} state
+ * @returns {any}
+ */
+export function silences(state) {
+    const ptr0 = passArray8ToWasm0(state, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.silences(ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 export function start() {

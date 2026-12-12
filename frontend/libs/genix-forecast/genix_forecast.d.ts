@@ -35,7 +35,7 @@ export function metrics(state: Uint8Array | number[]): any;
 
 /**
  * Series whose refit trigger fired: `{ series: positions, reasons }`, reasons one of "Scenario",
- * "Calendar", "ModelSwitch", "WorseThanNaive", "Period".
+ * "Calendar", "ModelSwitch", "WorseThanNaive", "Period", "Silence".
  */
 export function pendingRefits(state: Uint8Array | number[]): any;
 
@@ -52,6 +52,12 @@ export function refit(state: Uint8Array | number[], start_day: number, site_ids:
  * affected series for a refit (`pendingRefits` reason "Calendar"). Returns the new state.
  */
 export function setCalendar(state: Uint8Array | number[], days: Int32Array | number[], types: Uint8Array | number[]): Uint8Array;
+
+/**
+ * Series silent on the state's last day (EngineConfig.silenceDays): `{ series: positions, days }`,
+ * days being how long each has gone without sales.
+ */
+export function silences(state: Uint8Array | number[]): any;
 
 export function start(): void;
 
@@ -73,6 +79,7 @@ export interface InitOutput {
     readonly pendingRefits: (a: number, b: number) => [number, number, number];
     readonly refit: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number, number, number];
     readonly setCalendar: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly silences: (a: number, b: number) => [number, number, number];
     readonly start: () => void;
     readonly update: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;

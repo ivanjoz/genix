@@ -8,12 +8,15 @@ import { quantityDivisorOf } from '#core/quantity.ts'
 //   closing(today)  = Σ ProductStock of the site's warehouses
 //   closing(d − 1)  = closing(d) − inflow(d) + outflow(d)
 
-/** A ProductStock row as GET.products-stock answers it: the free bucket plus lots/serials, at SubDivisor. */
+/**
+ * A ProductStock row as GET.products-stock answers it: the free bucket plus lots/serials, at SubDivisor.
+ * The response leaves out zero-valued fields, so every quantity may be missing.
+ */
 export interface StockRowOfSite {
 	WarehouseID: number
 	ProductID: number
-	Quantity: number
-	SubQuantity: number
+	Quantity?: number
+	SubQuantity?: number
 	DetailQuantity?: number
 	DetailSubQuantity?: number
 	SubDivisor?: number
@@ -72,8 +75,8 @@ export const closingStockSeries = (
 		if (siteID === undefined) {
 			throw new Error(`closingStockSeries: the warehouse ${stockRow.WarehouseID} has no site`)
 		}
-		const units = stockRow.Quantity + (stockRow.DetailQuantity || 0)
-		const subUnits = stockRow.SubQuantity + (stockRow.DetailSubQuantity || 0)
+		const units = (stockRow.Quantity || 0) + (stockRow.DetailQuantity || 0)
+		const subUnits = (stockRow.SubQuantity || 0) + (stockRow.DetailSubQuantity || 0)
 		seriesOf(siteID, stockRow.ProductID).closing[dayCount - 1] += units + subUnits / quantityDivisorOf(stockRow.SubDivisor)
 	}
 

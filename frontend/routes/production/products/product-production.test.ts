@@ -1,31 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   estimateProductionUnitCost, clearProductionFields, copyProductionFields, findProductionError, makeEmptyRecipeLabor, makeEmptyRecipeSupply,
-  pickRecipeSupply, recipeSupplyCost, setRecipeSupplyQuantity, setWastePercent, supplyAverageCosts,
+  pickRecipeSupply, recipeSupplyCost, setRecipeSupplyQuantity, setWastePercent,
 } from './product-production.ts'
 
 const RICE_ID = 10
 const SALT_ID = 11
 const SHOEMAKER_ID = 1
-
-describe('supplyAverageCosts', () => {
-  it('divides the summed value by the summed units over every warehouse, sub-units included', () => {
-    const averageCosts = supplyAverageCosts([
-      // 2 kg + 500 g at divisor 1000 worth 1000 cents, and 1.5 kg worth 600 cents: 1600 / 4 kg.
-      { ProductID: RICE_ID, Quantity: 2, SubQuantity: 500, SubDivisor: 1000, StockValue: 1000 },
-      { ProductID: RICE_ID, Quantity: 1, SubQuantity: 0, DetailQuantity: 0, DetailSubQuantity: 500, SubDivisor: 1000, StockValue: 600 },
-    ])
-    expect(averageCosts.get(RICE_ID)).toBe(400)
-  })
-
-  it('leaves out a supply with no units or no value', () => {
-    const averageCosts = supplyAverageCosts([
-      { ProductID: RICE_ID, Quantity: 0, SubQuantity: 0, StockValue: 0 },
-      { ProductID: SALT_ID, Quantity: 3, SubQuantity: 0 },
-    ])
-    expect(averageCosts.size).toBe(0)
-  })
-})
 
 describe('recipe lines', () => {
   it('normalizes sub-units into units and keeps the units when the supply changes', () => {

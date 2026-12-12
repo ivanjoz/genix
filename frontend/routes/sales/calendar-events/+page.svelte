@@ -12,26 +12,27 @@
   import Checkbox from '#components/form/Checkbox.svelte'
   import { tr } from '#core/store.svelte.ts'
   import { formatTime } from '#libs/helpers.ts'
-  import { security } from '#libs/ui-runtime.svelte.ts'
+  import { Env } from '#core/env.ts'
+  import { SAAS_COMPANY_ID } from '#core/modules.ts'
   import { useUI } from '@genix/ui'
   import {
     CALENDAR_EVENT_TYPES,
     postCalendarEvent,
-    SUPER_ADMIN_USER_ID,
     type ICalendarEvent,
   } from '#services/sales/calendar-events.svelte.ts'
   import { companyGlobalInfo } from '#services/config/company-global-info.svelte.ts'
 
   const ui = useUI()
   companyGlobalInfo.fetch()
-  const isSuperAdmin = (security.getUserInfo()?.ID || 0) === SUPER_ADMIN_USER_ID
+  // Only the platform's own company may write the global holidays (partition 0).
+  const isSaasCompany = Env.getCompanyID() === SAAS_COMPANY_ID
   const eventTypeOptions = $derived(CALENDAR_EVENT_TYPES.map((eventType) => ({ id: eventType.id, name: tr(eventType.name) })))
   const eventTypeNameByID = $derived(new Map(eventTypeOptions.map((eventType) => [eventType.id, eventType.name])))
 
   let filterText = $state('')
   let form = $state({} as ICalendarEvent)
-  // A global holiday is shown to everyone but edited only by the super-admin.
-  const isFormReadOnly = $derived(!!form.IsGlobal && !isSuperAdmin)
+  // A global holiday is shown to everyone but edited only by the SaaS company.
+  const isFormReadOnly = $derived(!!form.IsGlobal && !isSaasCompany)
 
   const openEvent = (event: ICalendarEvent) => {
     form = { ...event }
@@ -126,7 +127,7 @@
       <Input bind:saveOn={form} save="Name" css="col-span-24" label="Name|Nombre"
         required={true} disabled={isFormReadOnly} />
       <!-- Only on a new event: moving a saved event between partitions would leave its copy behind. -->
-      {#if isSuperAdmin && !form?.ID}
+      {#if isSaasCompany && !form?.ID}
         <Checkbox bind:saveOn={form} save="IsGlobal" css="col-span-24"
           label="Global holiday (every company)|Feriado global (todas las empresas)" />
       {/if}

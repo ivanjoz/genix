@@ -72,7 +72,7 @@ describe('date rules', () => {
   })
 
   it('calendarDueDay reads the RUC last digit column, or the good-taxpayer one', () => {
-    const calendar = { Period: 2410, DueDays: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], ss: 1, upd: 0 }
+    const calendar = { TaxPeriod: 2410, TaxDueDays: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] }
     expect(calendarDueDay(calendar, '20123456783', false)).toBe(13)
     expect(calendarDueDay(calendar, '20123456783', true)).toBe(20)
     expect(calendarDueDay(calendar, '', false)).toBe(0)
@@ -134,7 +134,8 @@ describe('buildCommitments: payroll', () => {
   it('dates each flow on its deadline', () => {
     const result = buildCommitments(input({
       calendarEvents: events,
-      taxDueCalendars: [{ Period: 2411, DueDays: Array(11).fill(periodFirstDay(2412) + 16), ss: 1, upd: 0 }],
+      taxDueCalendars: [{ ID: periodFirstDay(2411) * 100 + 5, Date: periodFirstDay(2411), EventType: 5, Name: '', ss: 1,
+        Info: { TaxPeriod: 2411, TaxDueDays: Array(11).fill(periodFirstDay(2412) + 16) } }],
       payrollRows: [
         payrollRow({ Kind: PAYROLL_CASH_KIND_NET_PAY, Amount: 5000 }),
         payrollRow({ Kind: PAYROLL_CASH_KIND_CTS, Amount: 800 }),
@@ -150,7 +151,7 @@ describe('buildCommitments: payroll', () => {
       ['Planilla 2411 · 419', payday, -50],
       ['Planilla 2411 · 4031', periodFirstDay(2412) + 16, -450],
     ])
-    expect(result.commitments.filter((commitment) => commitment.Stream === STREAM_PAYROLL_CONTRIBUTION)).toHaveLength(3)
+    expect(result.commitments.filter((commitment) => commitment.Stream === STREAM_PAYROLL_CONTRIBUTION)).toHaveLength(4)
     expect(warningCodes(result)).not.toContain('payday-missing')
   })
 

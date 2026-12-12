@@ -196,9 +196,14 @@ func (e AssetTable) GetSchema() db.TableSchema {
 		// Delta() enumerates its filter column, so every Status value must be declared.
 		FixedValues: []db.FixedValues{
 			{Col: e.Status, Min: 0, Max: 3},
+			{Col: e.PaymentStatus, Min: 0, Max: 2},
 		},
 		Indexes: []db.Index{
 			{Type: db.TypeDelta, Keys: db.Cols(e.Status)},
+			// The assets still owed (GET.receivables-payables): PaymentStatus pinned to Pending by an
+			// equality, Status (Active, FullyDepreciated) by the Delta() values, so a disposed or
+			// removed asset leaves the slice.
+			{Type: db.TypeDelta, Keys: db.Cols(e.PaymentStatus, e.Status)},
 			// "Which assets exist for this supply?" — the Activos list groups by catalog row.
 			{Type: db.TypeLocalIndex, Keys: db.Cols(e.ProductID)},
 			// Serial lookup, for resolving an asset from the stock detail row it shadows.

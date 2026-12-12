@@ -12,9 +12,10 @@
   import { ProductionLaborTypesService } from '#services/production/production-settings.svelte.ts'
   import {
     estimateProductionUnitCost, findProductionError, makeEmptyRecipeLabor, makeEmptyRecipeSupply, pickRecipeSupply, recipeLaborCost,
-    recipeSupplyCost, recipeSupplyQuantity, setRecipeSupplyQuantity, setWastePercent, supplyAverageCosts, wastePercentOf,
+    recipeSupplyCost, recipeSupplyQuantity, setRecipeSupplyQuantity, setWastePercent, wastePercentOf,
     type IProductionFields,
   } from './product-production.ts'
+  import { productAverageCosts } from '#core/stock-cost.ts'
 
   // The "Producción" tab of a made product or a semi-finished supply (docs/MANUFACTURING_PLAN.md §2):
   // the recipe production consumes (supplies with their waste, labor minutes) and what a unit costs.
@@ -26,7 +27,7 @@
   const laborTypes = new ProductionLaborTypesService(true)
   // Every warehouse's stock rows, for the supplies' average unit cost.
   const stockRows = new ProductStockSimpleService(true)
-  const averageCostBySupplyID = $derived(supplyAverageCosts(stockRows.records))
+  const averageCostBySupplyID = $derived(productAverageCosts(stockRows.records))
   const costPerHourByLaborTypeID = $derived(new Map(laborTypes.records.map((laborType) => [laborType.ID, laborType.CostPerHour])))
   const costEstimate = $derived(estimateProductionUnitCost(product, averageCostBySupplyID, costPerHourByLaborTypeID))
   const productionError = $derived(findProductionError(product))

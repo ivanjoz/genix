@@ -1,5 +1,5 @@
 import type { FrameFileRows } from '@genix/ui/cache'
-import { GET, GETFrameFiles, GetHandler } from '#libs/ui-runtime.svelte.ts'
+import { GET, GETFrameFiles, GETFrameFilesCached, GetHandler } from '#libs/ui-runtime.svelte.ts'
 
 // The cash flow forecast's data: the commitment and warning shapes the page computes
 // (cash-flow-commitments.ts, cash-flow-documents.ts), the delta tables it computes them from (planned
@@ -145,9 +145,23 @@ export const getCashDocumentsDay = (kind: number, purpose: number, dates: number
 // sale-client-debt files are keyed by ClientID >> 12 (backend SaleClientDebtBucketBits): every bucket.
 const CLIENT_DEBT_LAST_BUCKET = 2147483647 >> 12
 
+/** A frame read of the server: its files, and whether the server sent any the cache did not hold. */
+export interface IFrameFilesSync {
+  files: FrameFileRows[]
+  hasChanges: boolean
+}
+
+const CLIENT_DEBT_SELECTION = { fromKey: 0, toKey: CLIENT_DEBT_LAST_BUCKET }
+
 /** What each client owes on its open sales (the sale-client-debt frame); only changed buckets travel. */
-export const fetchClientDebtFiles = async (): Promise<FrameFileRows[]> =>
-  (await GETFrameFiles('sale-client-debt', 'sale-client-debt', { fromKey: 0, toKey: CLIENT_DEBT_LAST_BUCKET })).files
+export const fetchClientDebtFiles = async (): Promise<IFrameFilesSync> => {
+  const { files, hasChanges } = await GETFrameFiles('sale-client-debt', 'sale-client-debt', CLIENT_DEBT_SELECTION)
+  return { files, hasChanges }
+}
+
+/** The sale-client-debt files the browser holds, no network; null when none is held. */
+export const readCachedClientDebtFiles = async (): Promise<FrameFileRows[] | null> =>
+  (await GETFrameFilesCached('sale-client-debt', 'sale-client-debt', CLIENT_DEBT_SELECTION))?.files ?? null
 
 /** Active planned entries (`cash-flow-entries`). */
 export class CashFlowEntriesService extends GetHandler<ICashFlowEntry> {
@@ -226,14 +240,20 @@ const HISTORY_FRAME_MAX_DAYS = 400
  * Frames: cash-documents (every document per day, site, Kind and tax group), cash-delay (payments
  * per day, register and delay).
  */
-export const fetchHistoryFrameFiles = async (route: string, frame: string, fromDay: number, toDay: number): Promise<FrameFileRows[]> => {
+export const fetchHistoryFrameFiles = async (route: string, frame: string, fromDay: number, toDay: number): Promise<IFrameFilesSync> => {
   const files: FrameFileRows[] = []
+  let hasChanges = false
   for (let chunkFromDay = fromDay; chunkFromDay <= toDay; chunkFromDay += HISTORY_FRAME_MAX_DAYS) {
     const chunk = await GETFrameFiles(route, frame, { fromKey: chunkFromDay, toKey: Math.min(chunkFromDay + HISTORY_FRAME_MAX_DAYS - 1, toDay) })
     files.push(...chunk.files)
+    hasChanges ||= chunk.hasChanges
   }
-  return files
+  return { files, hasChanges }
 }
+
+/** The day files the browser holds of [fromDay, toDay], no network (no 400-day bound); null when none is held. */
+export const readCachedHistoryFrameFiles = async (route: string, frame: string, fromDay: number, toDay: number): Promise<FrameFileRows[] | null> =>
+  (await GETFrameFilesCached(route, frame, { fromKey: fromDay, toKey: toDay }))?.files ?? null
 
 /** Saves (or, with ss = 0, removes) one entry and brings back the delta of `cash-flow-entries`. */
 export const postCashFlowEntry = (service: CashFlowEntriesService, entry: ICashFlowEntry): Promise<ICashFlowEntry> =>

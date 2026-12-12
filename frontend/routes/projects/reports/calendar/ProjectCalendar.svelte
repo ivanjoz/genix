@@ -1,9 +1,10 @@
 <script lang="ts">
   import Calendar from '#components/calendar/Calendar.svelte';
+  import CalendarPeriodSelector from '#components/calendar/CalendarPeriodSelector.svelte';
+  import { monthCodeOfDay } from '#components/calendar/calendar.ts';
   import Card from '#components/cards/Card.svelte';
   import T from '#components/misc/T.svelte';
-  import MonthInlineSelector from '#domain/MonthInlineSelector.svelte';
-  import { calendarMonthCodeOfDay, todayUnixDay } from '#libs/helpers.ts';
+  import { todayUnixDay } from '#libs/helpers.ts';
   import { tr } from '#core/store.svelte.ts';
   import type { IStory } from '../../project.ts';
   import type { ProjectBacklog } from '../../project.svelte.ts';
@@ -17,13 +18,13 @@
 
   const { backlog, onOpenStory, onOpenSprint }: Props = $props()
 
-  let monthCode = $state(calendarMonthCodeOfDay(todayUnixDay()))
+  let monthCode = $state(monthCodeOfDay(todayUnixDay()))
 
   const activities = $derived(backlog.project ? projectCalendarActivities(backlog.project, backlog.stories, backlog.sprints, tr) : [])
 </script>
 
 <div class="flex items-center gap-8 mb-10 flex-wrap shrink-0">
-  <MonthInlineSelector bind:monthCode />
+  <CalendarPeriodSelector mode="month" bind:month={monthCode} />
   <span class="text-[14px] text-fg-muted ml-auto">
     <T text="Sprints over their dates, and each story on the day it was finished.|Los sprints en sus fechas, y cada historia el día en que se finalizó." />
   </span>

@@ -77,7 +77,7 @@ hash_algorithm: sha256
 files:
   - path: db/modules.toml
     role: user-interface
-    hash: sha256:0aa76367dcb4cca954b7696a2a424bae489a875e7b4027907fba7f0421cc0a03
+    hash: sha256:bf1fa329c9cce9f20234c768bee2c5b2a395c03fa346e48d27fa7e8bd56583f9
     supports: [capability.month-calendar]
   - path: frontend/routes/projects/reports/calendar/+page.svelte
     role: page
@@ -85,15 +85,15 @@ files:
     supports: [page-purpose, capability.month-calendar]
   - path: frontend/routes/projects/reports/calendar/ProjectCalendar.svelte
     role: user-interface
-    hash: sha256:74792940e829140a02a4435ced14a3a64a770f2769785e671422b73d8e5d1915
+    hash: sha256:2e5b974830fe93bf4cb3ca6350ac8395df5cde0e2a6613ad2e18db9b5626c1df
     supports: [page-purpose, capability.month-calendar]
   - path: frontend/routes/projects/reports/timeline.ts
     role: business-logic
     hash: sha256:4fa5a775f464fe01a41207a1fee5a0a91b61786f0b06b2ab0c06d21b93e8be00
     supports: [page-purpose, capability.month-calendar]
-  - path: frontend/domain-components/MonthInlineSelector.svelte
+  - path: frontend/packages/genix-ui/calendar/CalendarPeriodSelector.svelte
     role: user-interface
-    hash: sha256:e0b4d0e2a097a0c35f4098475c9f30217e1c0fca85e189e2860897b23a67e875
+    hash: sha256:84ab7755d4e4099d36c6a5f19b4a10155ac518423fe08c4d942fc7c7384ad627
     supports: [capability.month-calendar]
   - path: frontend/routes/projects/project.svelte.ts
     role: frontend-service

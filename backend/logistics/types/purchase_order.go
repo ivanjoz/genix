@@ -95,6 +95,21 @@ type PurchaseOrder struct {
 	// StampSiteID on every write that sets the warehouse: what cash-documents sums by, since its
 	// ToFrames reads only the order.
 	SiteID int16 `cb:"37"`
+	// PaymentStatus is 1 while DebtAmount > 0 (owed in full or in part), 0 once nothing is owed. The
+	// order's Status never says whether it is paid, so this is the pinned key of the open-debt delta
+	// index GET.receivables-payables syncs through. Set by StampPaymentStatus on every DebtAmount write.
+	PaymentStatus int8 `cb:"38"`
+}
+
+// PaymentStatus values: an order owes money, or it does not.
+const (
+	PurchaseOrderPaymentSettled int8 = 0
+	PurchaseOrderPaymentPending int8 = 1
+)
+
+// StampPaymentStatus sets PaymentStatus from DebtAmount.
+func (e *PurchaseOrder) StampPaymentStatus() {
+	e.PaymentStatus = core.If(e.DebtAmount > 0, PurchaseOrderPaymentPending, PurchaseOrderPaymentSettled)
 }
 
 // StampSiteID sets SiteID from warehouseID: 0 without one, else its site, refusing a warehouse that
@@ -202,6 +217,7 @@ type PurchaseOrderTable struct {
 	// SameDayCashBankID is the cash bank of the payment that settled the order on its DocIssueDate.
 	SameDayCashBankID db.Col[*PurchaseOrderTable, int32]
 	SiteID            db.Col[*PurchaseOrderTable, int16]
+	PaymentStatus     db.Col[*PurchaseOrderTable, int8]
 }
 
 func (e PurchaseOrderTable) GetSchema() db.TableSchema {
@@ -221,6 +237,7 @@ func (e PurchaseOrderTable) GetSchema() db.TableSchema {
 				int64(PurchaseOrderStatusConfirmed), int64(PurchaseOrderStatusFulfilled),
 			}},
 			{Col: e.Period, Min: 0, Max: 9912},
+			{Col: e.PaymentStatus, Min: 0, Max: 1},
 		},
 		// Only the product index groups below read it, from the record in memory.
 		Computed: []db.ComputedCol{
@@ -230,6 +247,10 @@ func (e PurchaseOrderTable) GetSchema() db.TableSchema {
 			{Type: db.TypeDelta, Keys: db.Cols(e.Status)},
 			// One log per accounting period: GET.accounting-operations syncs a month through it.
 			{Type: db.TypeDelta, Keys: db.Cols(e.Period, e.Status)},
+			// The orders still owing money (GET.receivables-payables): PaymentStatus pinned to 1 by an
+			// equality, Status (Confirmed, Fulfilled) by the Delta() values. Status goes last so a
+			// cancelled order leaves the slice whatever its PaymentStatus.
+			{Type: db.TypeDelta, Keys: db.Cols(e.PaymentStatus, e.Status)},
 			{
 				Type: db.TypeCacheGroup,
 				Keys: db.Cols(e.Week),

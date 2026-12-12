@@ -1,4 +1,5 @@
 import type { ISalesPlanning, ISeasonalityCurve, ISeasonalityCurveWeek } from '#services/sales/sales-plan.svelte.ts'
+import { getCompanyFlagValue, type ICompanyFlagValue } from '#routes/company/configuration/company-flags.ts'
 
 // The owner's sales plan (routes/sales/sales-plan) and the pull it has on the statistical forecasts
 // of the sales forecast (sales/sales-forecast) and the cash flow (finance/cash-flow). The plan never
@@ -60,14 +61,13 @@ export function plannedDailyUnits(plans: ISalesPlanning[], curveByID: Map<number
 	return unitsByProduct
 }
 
-// The pull is set per company, in percent, as a system parameter (backend system_parameters): the
-// sales forecast edits it and the cash flow reads the same value.
-export const SALES_PLAN_PULL_PARAMETER_ID = 3
-export const DEFAULT_SALES_PLAN_PULL_PERCENT = 25
+// The pull is set per company, in percent, as valued company flag 16 (backend/core/company_flags.toml),
+// edited in Company Configuration. The sales forecast and the cash flow read the same value; unset = no pull.
+export const COMPANY_FLAG_SALES_PLAN_PULL = 16
 
-/** The company's pull (0–1): its parameter, or the default when it never set one. */
-export const salesPlanPullOf = (parameter?: { Value: number }): number =>
-	(parameter ? parameter.Value : DEFAULT_SALES_PLAN_PULL_PERCENT) / 100
+/** The company's pull (0–1), from its flag values; 0 when it never set one. */
+export const salesPlanPullOf = (companyFlagValues: ICompanyFlagValue[] | undefined): number =>
+	getCompanyFlagValue(companyFlagValues, COMPANY_FLAG_SALES_PLAN_PULL) / 100
 
 /** Days ahead at which a forecast gets half the pull: tomorrow is almost pure history. */
 export const SALES_PLAN_PULL_HALF_DAYS = 28

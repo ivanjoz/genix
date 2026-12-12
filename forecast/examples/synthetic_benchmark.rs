@@ -201,6 +201,7 @@ fn reason_name(reason: RefitReason) -> &'static str {
         RefitReason::ModelSwitch => "model switch",
         RefitReason::WorseThanNaive => "worse than naive",
         RefitReason::Period => "period",
+        RefitReason::Silence => "silence",
     }
 }
 

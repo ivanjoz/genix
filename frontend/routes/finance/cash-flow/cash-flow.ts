@@ -6,10 +6,21 @@ import type { ICashFlowCommitment, ICashFlowEntry } from '#services/finance/cash
 // day grid for one lane (a site, the company lane or the total), and rolls the balance from today's
 // cash. No Svelte, no fetch.
 
-/** The daily view: 13 weeks. */
-export const CASH_FLOW_HORIZON_DAYS = 91
-/** The monthly view and what the page fetches: a year. */
+/** What the page fetches and forecasts: a year, the longest period it shows. */
 export const CASH_FLOW_YEAR_DAYS = 365
+
+export type CashFlowColumnUnit = 'day' | 'week' | 'month'
+/** The periods the page offers: how far it looks (days from today) and what each column holds. */
+export const CASH_FLOW_PERIODS: { id: number, name: string, unit: CashFlowColumnUnit, days: number }[] = [
+  { id: 1, name: 'Daily 30 days|Diario 30 días', unit: 'day', days: 30 },
+  { id: 2, name: 'Daily 60 days|Diario 60 días', unit: 'day', days: 60 },
+  { id: 3, name: 'Daily 90 days|Diario 90 días', unit: 'day', days: 90 },
+  { id: 4, name: 'Weekly 13 weeks|Semanal 13 semanas', unit: 'week', days: 13 * 7 },
+  { id: 5, name: 'Weekly 26 weeks|Semanal 26 semanas', unit: 'week', days: 26 * 7 },
+  { id: 6, name: 'Weekly 52 weeks|Semanal 52 semanas', unit: 'week', days: 52 * 7 },
+  { id: 7, name: 'Monthly 12 months|Mensual 12 meses', unit: 'month', days: CASH_FLOW_YEAR_DAYS },
+]
+export const CASH_FLOW_DEFAULT_PERIOD_ID = 2
 export const CURRENCY_USD = 2
 
 // Layers: how certain a flow is. Known and Scheduled come from the backend and the cash-documents
@@ -65,11 +76,11 @@ export const CASH_FLOW_STREAMS: { id: number, name: string, description: string 
   { id: CASH_FLOW_STREAM_MERCHANDISE_PAYABLE, name: 'Merchandise: to pay|Mercadería: por pagar',
     description: 'Products bought to resell and not paid yet (purchase orders and expenses), on their payment date.|Productos comprados para vender que aún no pagas (órdenes de compra y gastos), en su fecha de pago.' },
   { id: CASH_FLOW_STREAM_FORECAST_MERCHANDISE, name: 'Merchandise: forecast|Mercadería: pronosticada',
-    description: 'What you are expected to buy to restock what you will sell: forecast sales × what the company spent on merchandise per sol sold (last 12 months), on the day it is usually paid.|Lo que se estima comprar para reponer lo que venderás: ventas pronosticadas × lo que la empresa gastó en mercadería por cada sol vendido (últimos 12 meses), en el día en que se suele pagar.' },
+    description: 'What you are expected to buy to restock what you will sell: forecast sales × their cost (what was sold in the last 12 months at today\'s average cost, IGV included), on the day it is usually paid.|Lo que se estima comprar para reponer lo que venderás: ventas pronosticadas × su costo (lo vendido en los últimos 12 meses al costo promedio de hoy, con IGV), en el día en que se suele pagar.' },
   { id: CASH_FLOW_STREAM_SUPPLIES_PAYABLE, name: 'Supplies: to pay|Insumos: por pagar',
     description: 'Materials to produce bought and not paid yet (raw materials, auxiliary materials, packaging), on their payment date.|Materiales para producir comprados que aún no pagas (materias primas, materiales auxiliares, envases), en su fecha de pago.' },
   { id: CASH_FLOW_STREAM_FORECAST_SUPPLIES, name: 'Supplies: forecast|Insumos: pronosticados',
-    description: 'Materials you are expected to buy to produce what you will sell: forecast sales × what the company spent on supplies per sol sold (last 12 months).|Materiales que se estima comprar para producir lo que venderás: ventas pronosticadas × lo que la empresa gastó en insumos por cada sol vendido (últimos 12 meses).' },
+    description: 'Materials you are expected to buy to produce what you will sell: forecast sales × their cost, in the share of the purchases that were supplies (last 12 months).|Materiales que se estima comprar para producir lo que venderás: ventas pronosticadas × su costo, en la parte de las compras que fueron insumos (últimos 12 meses).' },
   { id: CASH_FLOW_STREAM_OTHER_PAYABLE, name: 'Other expenses: to pay|Otros gastos: por pagar',
     description: 'Bills and expenses registered and not paid yet that are neither merchandise nor supplies: services, office, cleaning.|Facturas y gastos registrados que aún no pagas y no son mercadería ni insumos: servicios, oficina, limpieza.' },
   { id: CASH_FLOW_STREAM_FORECAST_OTHER, name: 'Other expenses: forecast|Otros gastos: pronosticados',
@@ -82,10 +93,8 @@ export const CASH_FLOW_STREAMS: { id: number, name: string, description: string 
     description: 'Fixed bills that repeat every period (rent, utilities, subscriptions), on their payment day.|Gastos fijos que se repiten cada periodo (alquiler, luz, agua, suscripciones), en su día de pago.' },
   { id: 6, name: 'Payroll net pay|Planilla neto',
     description: 'What the workers receive on payday.|Lo que reciben los trabajadores el día de pago.' },
-  { id: 7, name: 'CTS|CTS',
-    description: 'The workers\' CTS deposits, in May and November.|Depósitos de CTS de los trabajadores, en mayo y noviembre.' },
-  { id: 8, name: 'Payroll contributions|Aportes de planilla',
-    description: 'EsSalud, ONP or AFP, 5th category tax and judicial withholdings paid for the workers.|EsSalud, ONP o AFP, renta de 5ta y retenciones judiciales que se pagan por los trabajadores.' },
+  { id: 8, name: 'Payroll contributions and CTS|Aportes de planilla y CTS',
+    description: 'EsSalud, ONP or AFP, 5th category tax and judicial withholdings paid for the workers, plus their CTS deposits in May and November.|EsSalud, ONP o AFP, renta de 5ta y retenciones judiciales que se pagan por los trabajadores, más sus depósitos de CTS en mayo y noviembre.' },
   { id: 10, name: 'IGV|IGV',
     description: 'IGV of months already closed, to pay SUNAT.|IGV de meses ya cerrados, a pagar a SUNAT.' },
   { id: 11, name: 'Income tax prepayment|Pago a cuenta renta',
@@ -97,7 +106,7 @@ export const CASH_FLOW_STREAMS: { id: number, name: string, description: string 
   { id: 9, name: 'Loan installments|Cuotas de préstamos',
     description: 'Installments still owed on the company\'s loans.|Cuotas pendientes de los préstamos de la empresa.' },
   { id: PLANNED_STREAM_ID, name: 'Planned|Planificado',
-    description: 'Movements you added in the Planned tab.|Movimientos que agregaste en la pestaña Planificado.' },
+    description: 'Movements you added in Planned Movements.|Movimientos que agregaste en Movimientos Planificados.' },
 ]
 
 // Planned entry kinds, mirroring backend CashFlowEntry*, with the direction each one moves money.
@@ -283,15 +292,17 @@ export const firstNegativeDay = (grid: ICashFlowGrid) =>
   grid.days[grid.closing.findIndex((balance) => balance < 0)] || 0
 
 /**
- * The day grid folded by month (the monthly view): a column per calendar month, its first column the
- * rest of the current month. Each column is keyed by its first grid day; its cells add up the days
- * and its closing is the balance at its last day.
+ * The day grid folded into the unit's columns: a week is 7 days from today's weekday on, a month the
+ * calendar month (the first column is the rest of the current one). Each column is keyed by its first
+ * grid day; its cells add up the days and its closing is the balance at its last day.
  */
-export function monthlyGrid(dailyGrid: ICashFlowGrid): ICashFlowGrid {
-  const periodOfGridDay = dailyGrid.days.map((day) => periodOfDay(day))
-  const monthPeriods = [...new Set(periodOfGridDay)]
-  const columnOfDay = periodOfGridDay.map((period) => monthPeriods.indexOf(period))
-  const days = monthPeriods.map((period) => dailyGrid.days[periodOfGridDay.indexOf(period)])
+export function foldGrid(dailyGrid: ICashFlowGrid, unit: CashFlowColumnUnit): ICashFlowGrid {
+  if (unit === 'day') return dailyGrid
+  const firstDay = dailyGrid.days[0]
+  const keyOfGridDay = dailyGrid.days.map((day) => unit === 'week' ? Math.floor((day - firstDay) / 7) : periodOfDay(day))
+  const columnKeys = [...new Set(keyOfGridDay)]
+  const columnOfDay = keyOfGridDay.map((key) => columnKeys.indexOf(key))
+  const days = columnKeys.map((key) => dailyGrid.days[keyOfGridDay.indexOf(key)])
   const rows = dailyGrid.rows.map((row) => {
     const cells: ICashFlowCell[] = days.map(() => ({ amount: 0, items: [] }))
     row.cells.forEach((cell, dayIndex) => {
@@ -300,6 +311,6 @@ export function monthlyGrid(dailyGrid: ICashFlowGrid): ICashFlowGrid {
     })
     return { ...row, cells }
   })
-  const closing = monthPeriods.map((period) => dailyGrid.closing[periodOfGridDay.lastIndexOf(period)])
+  const closing = columnKeys.map((key) => dailyGrid.closing[keyOfGridDay.lastIndexOf(key)])
   return { days, rows, opening: dailyGrid.opening, afterOverdue: dailyGrid.afterOverdue, closing }
 }

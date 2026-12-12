@@ -37,8 +37,10 @@ the current tenant session. It is divided into four tabs shown at the top of the
   Empresa)** lists the business rules the company can configure, grouped by area (today only
   **Commercial / Comercial**). Most rules are a checkbox, and a checked flag applies to the whole
   company. A few rules take a number instead and show an input field — today **Spread** (the
-  exchange-rate spread), which accepts up to three decimals; leaving that field empty means the rule
-  uses its own default. Both panels are the same record: either Save button writes both.
+  exchange-rate spread), which accepts up to three decimals, and **Sales plan weight on the forecast
+  (%) (Peso del plan de ventas en el pronóstico (%))**, a whole percent from 0 to 100 that the Sales
+  Forecast and the Cash Flow use to pull their projections toward the Sales Plan. Leaving such a field
+  empty means the rule uses its own default (for the sales plan weight: no pull). Both panels are the same record: either Save button writes both.
 - **Invoicing (Facturación)** — the electronic invoicing setup: **Invoicing Series (Series de
   Facturación)**, the SUNAT series each document is issued under, and **SUNAT Credentials
   (Credenciales SUNAT)**, the SOL user, SOL password and digital certificate used to sign. Each of

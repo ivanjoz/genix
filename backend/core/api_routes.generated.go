@@ -158,6 +158,7 @@ var APIRouteIDs = map[string]int16{
 	"GET.purchase-orders":                 36,
 	"GET.purchase-orders-query":           37,
 	"GET.purchases-book":                  137,
+	"GET.receivables-payables":            327,
 	"GET.records-by-ids":                  38,
 	"GET.reload-login":                    39,
 	"GET.request-errors-by-ids":           106,
@@ -321,7 +322,7 @@ var APIRouteIDs = map[string]int16{
 	"POST.shipping-costs":                 91,
 	"POST.sites":                          92,
 	"POST.supply-material":                93,
-	"POST.system-parameters":              94,
+	"POST.system-parameters":              94, // retired
 	"POST.tax-due-calendar":               311,
 	"POST.user-self":                      95,
 	"POST.users":                          96,
@@ -352,7 +353,7 @@ func init() {
 }
 
 // MaxAPIRouteID is the highest number handed out so far, retired routes included.
-const MaxAPIRouteID int16 = 326
+const MaxAPIRouteID int16 = 327
 
 // APIRouteID resolves a "METHOD.route" path to its number. Zero means unknown — a 404, or a route
 // added since the last generation — and is never a valid assignment.

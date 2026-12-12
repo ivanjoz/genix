@@ -73,7 +73,7 @@ name = "Configuración"
 group = 1
 levels = 14
 frontend_routes = "company/configuration"
-backend_apis = "GET.company-parameters,POST.company-parameters,POST.system-parameters,POST.initial-data,GET.company-secrets,POST.company-secrets,POST.company-secrets-test"
+backend_apis = "GET.company-parameters,POST.company-parameters,POST.initial-data,GET.company-secrets,POST.company-secrets,POST.company-secrets-test"
 
 [[access]]
 id = 2
@@ -169,7 +169,7 @@ name = "Punto de Venta"
 group = 3
 levels = 14
 frontend_routes = "sales/sale_order_create"
-backend_apis = "POST.sale-order,POST.system-parameters,POST.sale-order-v2,POST.sale-order-v3"
+backend_apis = "POST.sale-order,POST.sale-order-v2,POST.sale-order-v3"
 sub_accesses_ids = [2, 3]
 sub_accesses_names = ["Recibir Pago", "Despachar Producto"]
 
@@ -283,14 +283,14 @@ frontend_routes = "sales/sales-report"
 backend_apis = ""
 
 # The sales forecast (plan/SALES_FORECAST_PLAN.md): computed in the browser from read-only frames.
-# It writes one system parameter: the sales plan's pull on the forecasts (§11).
+# The sales plan's pull on the forecasts (§11) is company flag 16, saved from "Configuración".
 [[access]]
 id = 69
 name = "Pronóstico Ventas"
 group = 3
 levels = 14
 frontend_routes = "sales/sales-forecast"
-backend_apis = "POST.system-parameters"
+backend_apis = ""
 
 [[access]]
 id = 13
@@ -309,7 +309,7 @@ frontend_routes = "sales/sales-plan"
 backend_apis = "POST.sales-planning,POST.seasonality-curve"
 
 # Calendar effects for the sales forecast (plan/SALES_FORECAST_PLAN.md §10.4). The global Peru
-# holidays (partition 0) are written only by the super-admin; the handler enforces it.
+# holidays (partition 0) are written only by the SaaS company; the handler enforces it.
 [[access]]
 id = 68
 name = "Calendario Comercial"
@@ -401,11 +401,11 @@ backend_apis = ""
 
 [[access]]
 id = 21
-name = "Flujo de Caja"
+name = "Flujo de Caja Proyectado"
 group = 5
 levels = 14
-frontend_routes = "finance/cash-flow"
-backend_apis = "GET.cash-flow-entries,POST.cash-flow-entries,GET.loans,GET.cash-banks-movements-manual,GET.hr-payroll-cash-projection"
+frontend_routes = "finance/cash-flow,finance/planned-movements,finance/receivables-payables"
+backend_apis = "GET.cash-flow-entries,POST.cash-flow-entries,GET.loans,GET.cash-banks-movements-manual,GET.hr-payroll-cash-projection,GET.receivables-payables"
 
 [[access]]
 id = 37
@@ -563,8 +563,8 @@ frontend_routes = "system/hr-legal-parameters"
 backend_apis = "POST.hr-legal-parameters,POST.hr-afp-rates"
 
 # SUNAT's monthly due-date schedule, shared by every company; only the SaaS company writes it (the
-# route is also in saasOnlyRoutes, main-handlers.go). GET.tax-due-calendar stays open: every company
-# reads it.
+# route is also in saasOnlyRoutes, main-handlers.go). Stored as platform calendar events (partition 0
+# of calendar_event); every company reads them in GET.company-global-info's GlobalEvents.
 [[access]]
 id = 70
 name = "Calendario Tributario"

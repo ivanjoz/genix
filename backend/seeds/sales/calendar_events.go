@@ -43,15 +43,17 @@ var peruHolyThursdays = map[int]time.Time{
 func unixDayOf(date time.Time) int16 { return int16(date.Unix() / 86400) }
 
 // ensurePeruHolidays writes Peru's national holidays of 2024–2027 into the global calendar
-// (partition 0) through POST.calendar-events as the super-admin. A holiday already stored with the
-// same date and name is skipped.
+// (partition 0) through POST.calendar-events as the SaaS company, the only one allowed to. A day
+// that already has an active holiday is skipped: there is one event per type and day.
 func ensurePeruHolidays(run *runner.Run) error {
 	storedHolidays := []salesTypes.CalendarEvent{}
 	query := db.Query(&storedHolidays)
-	query.Select(query.Date, query.Name, query.Status).CompanyID.Equals(salesTypes.CalendarGlobalCompanyID)
+	query.Select(query.Date, query.EventType, query.Status).CompanyID.Equals(salesTypes.CalendarGlobalCompanyID)
 	if err := query.Exec(); err != nil {
 		return err
 	}
+	saasToken := run.UserToken
+	saasToken.CompanyID = core.SaasCompanyID
 
 	holidays := []salesTypes.CalendarEvent{}
 	for year, holyThursday := range peruHolyThursdays {
@@ -67,12 +69,12 @@ func ensurePeruHolidays(run *runner.Run) error {
 	savedCount := 0
 	for _, holiday := range holidays {
 		if slices.ContainsFunc(storedHolidays, func(stored salesTypes.CalendarEvent) bool {
-			return stored.Status > 0 && stored.Date == holiday.Date && stored.Name == holiday.Name
+			return stored.Status > 0 && stored.Date == holiday.Date && stored.EventType == salesTypes.CalendarEventHoliday
 		}) {
 			continue
 		}
 		holiday.EventType, holiday.Status, holiday.IsGlobal = salesTypes.CalendarEventHoliday, 1, true
-		if err := runner.CallAs(run.UserToken, "POST.calendar-events", salesModule.PostCalendarEvents, nil, holiday, nil); err != nil {
+		if err := runner.CallAs(saasToken, "POST.calendar-events", salesModule.PostCalendarEvents, nil, holiday, nil); err != nil {
 			return err
 		}
 		savedCount++

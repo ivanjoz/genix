@@ -7,7 +7,7 @@
   import { formatN } from '#libs/helpers.ts'
   import { dmyToUnixDay, unixDayToDMY } from '#routes/finance/loans/loans.utils.ts'
   import { CashFlowEntriesService, postCashFlowEntry, type ICashFlowEntry } from '#services/finance/cash-flow.svelte.ts'
-  import { CASH_FLOW_ENTRY_KINDS } from './cash-flow.ts'
+  import { CASH_FLOW_ENTRY_KINDS } from '#routes/finance/cash-flow/cash-flow.ts'
 
   // The planned one-off movements no record or rule predicts. The amount is typed positive; its sign
   // follows the kind. A row is saved as soon as it is complete, and every later edit saves it again.
@@ -96,7 +96,7 @@
 
 <div class="flex items-center justify-between mt-8 mb-6">
   <div class="text-fg-muted">
-    {tr('One-off movements no document or rule predicts: capex, dividends, capital. Past dates stop counting.|Movimientos puntuales que ningún documento ni regla predice: inversiones, dividendos, aportes. Las fechas pasadas dejan de contar.')}
+    {tr('One-off movements no document or rule predicts: capex, dividends, capital. The projected cash flow adds them; past dates stop counting.|Movimientos puntuales que ningún documento ni regla predice: inversiones, dividendos, aportes. El flujo de caja proyectado los suma; las fechas pasadas dejan de contar.')}
   </div>
   <Button color="green" icon="icon-[fa--plus]" name="Entry|Entrada" label="Adds an empty planned entry a week from today."
     onClick={addEntry} />

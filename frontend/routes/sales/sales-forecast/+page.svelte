@@ -153,12 +153,13 @@
             <div class="mt-2 text-[14px] leading-snug text-fg-muted">{tr(slider.help)}</div>
           </div>
         {/each}
-        <!-- The company's own setting, saved in the database (the cash flow reads it too), not with the sliders above. -->
+        <!-- Starts at the company flag (the cash flow reads it too); moving it only tries other values
+             on this page. The stored value is edited in Company Configuration > Company Flags. -->
         <div class="mb-16 flex flex-col items-center">
           <NumericSlider bind:saveOn={forecastState.planPull} save="percent" min={0} max={100} step={5} suffix="%"
             label="Sales plan weight|Peso del plan de ventas" labelMaxLength={26} referenceWidth={200}
-            onChange={() => forecastState.savePlanPull()} />
-          <div class="mt-2 text-[14px] leading-snug text-fg-muted">{tr(`How much the Sales Plan pulls the forecast toward it. It grows with the days ahead: at ${SALES_PLAN_PULL_HALF_DAYS} days it weighs half of this. A planned product that never sold is forecast at this share of its plan. Also applies to the cash flow.|Cuánto el Plan de Ventas atrae el pronóstico hacia él. Crece con los días: a los ${SALES_PLAN_PULL_HALF_DAYS} días pesa la mitad de esto. Un producto planificado que nunca se vendió se pronostica con esta parte de su plan. También aplica al flujo de caja.`)}</div>
+            onChange={() => forecastState.applyPlanPull()} />
+          <div class="mt-2 text-[14px] leading-snug text-fg-muted">{tr(`How much the Sales Plan pulls the forecast toward it. It grows with the days ahead: at ${SALES_PLAN_PULL_HALF_DAYS} days it weighs half of this. A planned product that never sold is forecast at this share of its plan. Not saved here: the company's value, which the cash flow also uses, is set in Company Configuration > Company Flags.|Cuánto el Plan de Ventas atrae el pronóstico hacia él. Crece con los días: a los ${SALES_PLAN_PULL_HALF_DAYS} días pesa la mitad de esto. Un producto planificado que nunca se vendió se pronostica con esta parte de su plan. No se guarda aquí: el valor de la empresa, que también usa el flujo de caja, se configura en Configuración > Flags de la Empresa.`)}</div>
         </div>
         <Button name="Restore defaults|Restaurar valores" icon="icon-[fa--undo]" mode="subtle" color="blue" css="mb-12 self-center"
           onClick={() => { forecastState.params = { ...DEFAULT_FORECAST_PARAMS }; forecastState.applyParams() }} />

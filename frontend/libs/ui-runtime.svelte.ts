@@ -111,6 +111,7 @@ export const {
   GET,
   GETWithGroupCache,
   GETFrameFiles,
+  GETFrameFilesCached,
   POST,
   PUT,
   POST_XMLHR,
@@ -126,14 +127,23 @@ export const {
 
 // Genix services keep a zero-argument base class while the package receives host policy explicitly.
 export class GetHandler<T extends GetHandlerRecord = any> extends ReusableGetHandler<T> {
-  // hasFetched flips once the first fetch() ends (answered or failed). Until then the lists are
-  // empty because nothing arrived yet, not because there is nothing: a page waits for it before
-  // drawing counters or "no records".
+  // hasFetched flips once the first server sync ends (answered or failed), from fetch() or from a
+  // page calling readCache() + syncChanges() itself. Until then the lists are empty because nothing
+  // arrived yet, not because there is nothing: a page waits for it before drawing counters or
+  // "no records".
   hasFetched = $state(false)
   get isFirstLoading(): boolean { return !this.hasFetched }
 
   constructor() {
     super(genixUiRuntime.getHandlerRuntime)
+  }
+
+  async syncChanges(): Promise<boolean> {
+    try {
+      return await super.syncChanges()
+    } finally {
+      this.hasFetched = true
+    }
   }
 
   async fetch(): Promise<void> {

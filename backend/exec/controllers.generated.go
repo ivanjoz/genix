@@ -25,7 +25,6 @@ func MakeControllers() []db.Controller {
 	return []db.Controller{
 		db.MakeController[DemoStruct](),
 		db.MakeController[accountingTypes.Asset](),
-		db.MakeController[accountingTypes.TaxDueCalendar](),
 		db.MakeController[businessTypes.CityLocation](),
 		db.MakeController[businessTypes.GalleryImage](),
 		db.MakeController[businessTypes.ImageAsset](),
@@ -35,7 +34,6 @@ func MakeControllers() []db.Controller {
 		db.MakeController[businessTypes.Warehouse](),
 		db.MakeController[configTypes.Company](),
 		db.MakeController[configTypes.Parameters](),
-		db.MakeController[configTypes.SystemParameters](),
 		db.MakeController[core.Cache](),
 		db.MakeController[core.CronAction](),
 		db.MakeController[core.GlobalCache](),
@@ -136,7 +134,6 @@ func MakeControllers() []db.Controller {
 func init() {
 	db.RegisterTableFactory("zz_demo_struct", func() db.Table { return db.MakeTable[DemoStruct]() })
 	db.RegisterTableFactory("accounting_asset", func() db.Table { return db.MakeTable[accountingTypes.Asset]() })
-	db.RegisterTableFactory("tax_due_calendar", func() db.Table { return db.MakeTable[accountingTypes.TaxDueCalendar]() })
 	db.RegisterTableFactory("city_locations", func() db.Table { return db.MakeTable[businessTypes.CityLocation]() })
 	db.RegisterTableFactory("gallery_images", func() db.Table { return db.MakeTable[businessTypes.GalleryImage]() })
 	db.RegisterTableFactory("image_assets", func() db.Table { return db.MakeTable[businessTypes.ImageAsset]() })
@@ -146,7 +143,6 @@ func init() {
 	db.RegisterTableFactory("warehouses", func() db.Table { return db.MakeTable[businessTypes.Warehouse]() })
 	db.RegisterTableFactory("companies", func() db.Table { return db.MakeTable[configTypes.Company]() })
 	db.RegisterTableFactory("parameters", func() db.Table { return db.MakeTable[configTypes.Parameters]() })
-	db.RegisterTableFactory("system_parameters", func() db.Table { return db.MakeTable[configTypes.SystemParameters]() })
 	db.RegisterTableFactory("cache", func() db.Table { return db.MakeTable[core.Cache]() })
 	db.RegisterTableFactory("cron_actions", func() db.Table { return db.MakeTable[core.CronAction]() })
 	db.RegisterTableFactory("cache_global", func() db.Table { return db.MakeTable[core.GlobalCache]() })

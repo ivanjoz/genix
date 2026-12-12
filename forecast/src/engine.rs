@@ -11,7 +11,7 @@ use crate::yearly_profile::{YearBuckets, YearPool, YearProfile};
 use crate::{SeriesHistory, week_of_year, weekday};
 
 /// Format of the serialized EngineState. Pre-alpha: a change refits instead of migrating.
-pub const STATE_VERSION: u16 = 4;
+pub const STATE_VERSION: u16 = 5;
 /// The site of a category's pooled factors over every site: the fallback of a thin site.
 pub const ALL_SITES: i32 = -1;
 /// Forecasts for 1 to this many days ahead are kept until their day arrives and scored (plan §5.4).
@@ -24,6 +24,9 @@ const MIN_HISTORY_DAYS: usize = 21;
 const MAX_HORIZON: u32 = 366;
 /// Half-life, in observed days, of the recent demand counters that choose the model.
 const DEMAND_HALF_LIFE_DAYS: f64 = 56.0;
+/// Observed days, decayed as RecentDemand counts them (about 4 weeks), before a series can be judged
+/// regular and a run of days without sales a silence.
+const MIN_REGULAR_OBSERVED_DAYS: f64 = 24.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -54,6 +57,11 @@ pub struct EngineConfig {
     /// stockout keeps the forecast that drives the reorder; a shelf left empty for weeks means the
     /// product is no longer sold, and its forecast fades instead of freezing for good.
     pub empty_shelf_half_life_days: u32,
+    /// Consecutive days without sales from which a series that sold regularly is read as silent:
+    /// the days are missing records (a till not registered, data that stops), not zero demand, so
+    /// they are censored like an empty shelf and fade the same way. Only for series without tracked
+    /// stock, whose zeros nothing else explains. 0 turns it off.
+    pub silence_days: u32,
 }
 
 impl Default for EngineConfig {
@@ -69,6 +77,8 @@ impl Default for EngineConfig {
             worse_than_naive_weeks: 2,
             model_switch_weeks: 4,
             empty_shelf_half_life_days: 28,
+            // Off: a product that stops selling stopped being demanded. The cash flow turns it on.
+            silence_days: 0,
         }
     }
 }
@@ -148,6 +158,9 @@ pub enum RefitReason {
     ModelSwitch,
     WorseThanNaive,
     Period,
+    /// A run of days without sales reached `silence_days`: its first days were learned as zero
+    /// demand one at a time, and a refit censors the whole run, as a fit over the history does.
+    Silence,
 }
 
 /// Uncensored days and sale days, decayed by DEMAND_HALF_LIFE_DAYS: the recent ADI that picks the
@@ -168,6 +181,13 @@ impl RecentDemand {
     /// Syntetos-Boylan (plan §3.2): sparse sales go to TSB.
     fn is_intermittent(&self, intermittent_adi: f64) -> bool {
         self.sale_days <= 0.0 || self.observed_days / self.sale_days >= intermittent_adi
+    }
+
+    /// Sells on most days, over enough observed days to say so: what a run of days without sales
+    /// must start from to be a silence. A short history proves nothing, and since silent days are
+    /// not counted, a series misjudged as regular would stay regular and every gap would be silenced.
+    fn is_regular(&self, intermittent_adi: f64) -> bool {
+        self.observed_days >= MIN_REGULAR_OBSERVED_DAYS && !self.is_intermittent(intermittent_adi)
     }
 }
 
@@ -215,8 +235,12 @@ pub struct SeriesState {
     pub stock_tracked: bool,
     /// Closing stock of the last day: tomorrow's opening, which classifies its censoring.
     pub last_stock: f64,
-    /// Consecutive fully censored days (empty shelf) up to the last day.
+    /// Consecutive fully censored days (empty shelf or silence) up to the last day.
     pub empty_shelf_days: u32,
+    /// Consecutive days without sales up to the last day, and whether the series' demand was
+    /// regular (not intermittent) when that run began: what makes the run a silence.
+    pub zero_run_days: u32,
+    pub zero_run_was_regular: bool,
     /// First day with a sale or stock, which measures the history for the scenario.
     pub first_active_day: Option<i32>,
     /// The scenario of the last fit: from B the yearly and calendar factors apply.
@@ -272,17 +296,35 @@ impl SeriesState {
 
     /// Incorporates one day (plan §5.3): classify it, score the forecasts issued for it, update the
     /// counters and the model, issue the next week's forecasts, check the refit triggers.
+    /// `silenced` is a refit's verdict on the day, which sees its whole run of days without sales;
+    /// `update` passes None and, seeing one day at a time, calls a run silent once it is long enough.
     #[allow(clippy::too_many_arguments)]
-    fn advance(&mut self, day: i32, sales: f64, closing_stock: f64, inflow: f64, config: &EngineConfig, factors: &SeriesFactors, calendar: &Calendar) {
+    fn advance(&mut self, day: i32, sales: f64, closing_stock: f64, inflow: f64, config: &EngineConfig, factors: &SeriesFactors, calendar: &Calendar, silenced: Option<bool>) {
         let day_weekday = weekday(day);
         if !self.stock_tracked && (inflow > 0.0 || closing_stock > 0.0) {
             self.stock_tracked = true;
         }
+        if sales > 0.0 {
+            self.zero_run_days = 0;
+        } else {
+            if self.zero_run_days == 0 {
+                self.zero_run_was_regular = self.recent_demand.is_regular(config.intermittent_adi);
+            }
+            self.zero_run_days += 1;
+        }
+        let reached_silence = is_silent_run(self.stock_tracked, self.zero_run_days, self.zero_run_was_regular, config);
         let censoring = if self.stock_tracked {
             classify_day(self.last_stock, inflow, closing_stock, sales, config.partial_censor_threshold)
+        } else if silenced.unwrap_or(reached_silence) {
+            DayCensoring::Full
         } else {
             DayCensoring::Normal
         };
+        // The run's earlier days went in as zero demand: a refit censors them too, as a fit over the
+        // whole history would have. A refit's replay clears the reason it sets here.
+        if reached_silence && self.zero_run_days == config.silence_days && self.refit_reason.is_none() {
+            self.refit_reason = Some(RefitReason::Silence);
+        }
         if self.first_active_day.is_none() && (sales > 0.0 || inflow > 0.0 || closing_stock > 0.0) {
             self.first_active_day = Some(day);
         }
@@ -523,10 +565,51 @@ fn check_day_values(sales: &[f64], closing_stock: &[f64], inflow: &[f64], days: 
     Ok(())
 }
 
+/// A run of days without sales is a silence once it reaches `silence_days`, on a series without
+/// tracked stock whose demand was regular when the run began.
+fn is_silent_run(stock_tracked: bool, zero_run_days: u32, zero_run_was_regular: bool, config: &EngineConfig) -> bool {
+    config.silence_days > 0 && !stock_tracked && zero_run_was_regular && zero_run_days >= config.silence_days
+}
+
+/// The silent days of a series without tracked stock, seeing each run of days without sales whole: a
+/// run that reaches `silence_days` is silent from its first day. Regularity is judged when the run
+/// begins, by the demand counters fed as `advance` feeds them (silent days left out). Also, per day
+/// without sales, whether its run began on regular demand.
+fn silent_days(sales: &[f64], config: &EngineConfig) -> (Vec<bool>, Vec<bool>) {
+    let mut silent = vec![false; sales.len()];
+    let mut run_was_regular = vec![false; sales.len()];
+    let mut demand = RecentDemand::default();
+    let mut day_index = 0;
+    while day_index < sales.len() {
+        if sales[day_index] > 0.0 {
+            demand.add(sales[day_index]);
+            day_index += 1;
+            continue;
+        }
+        let run_end = (day_index..sales.len()).find(|&index| sales[index] > 0.0).unwrap_or(sales.len());
+        let was_regular = demand.is_regular(config.intermittent_adi);
+        let is_silence = is_silent_run(false, (run_end - day_index) as u32, was_regular, config);
+        for index in day_index..run_end {
+            run_was_regular[index] = was_regular;
+            silent[index] = is_silence;
+            if !is_silence {
+                demand.add(0.0);
+            }
+        }
+        day_index = run_end;
+    }
+    (silent, run_was_regular)
+}
+
 /// One series of a batch, classified and counted over the days the optimization sees.
 struct PreparedSeries {
     key: SeriesKey,
     censoring: Vec<DayCensoring>,
+    /// Every day of the batch, the replayed ones included: silent (censored) or not.
+    silent: Vec<bool>,
+    /// The run of days without sales the fit days end on, and whether it began on regular demand.
+    zero_run_days: u32,
+    zero_run_was_regular: bool,
     stock_tracked: bool,
     first_active_day: Option<i32>,
     scenario: Scenario,
@@ -544,10 +627,15 @@ fn prepare_series(batch: &SeriesBatch, series_index: usize, days: usize, fit_day
     let first_active_day = (0..days)
         .find(|&day_index| sales[day_index] > 0.0 || inflow[day_index] > 0.0 || closing_stock[day_index] > 0.0)
         .map(|day_index| batch.start_day + day_index as i32);
+    let (silent, run_was_regular) = if stock_tracked { (vec![false; days], vec![false; days]) } else { silent_days(sales, config) };
+    let zero_run_days = sales[..fit_days].iter().rev().take_while(|&&units| units <= 0.0).count();
 
     let mut prepared = PreparedSeries {
         key: batch.keys[series_index],
         censoring: Vec::with_capacity(fit_days),
+        zero_run_days: zero_run_days as u32,
+        zero_run_was_regular: zero_run_days > 0 && run_was_regular[fit_days - 1],
+        silent,
         stock_tracked,
         first_active_day,
         scenario: Scenario::of_history(first_active_day, batch.start_day + days as i32 - 1),
@@ -560,6 +648,8 @@ fn prepare_series(batch: &SeriesBatch, series_index: usize, days: usize, fit_day
         let censoring = if stock_tracked {
             let opening_stock = if day_index == 0 { initial_stock } else { closing_stock[day_index - 1] };
             classify_day(opening_stock, inflow[day_index], closing_stock[day_index], sales[day_index], config.partial_censor_threshold)
+        } else if prepared.silent[day_index] {
+            DayCensoring::Full
         } else {
             DayCensoring::Normal
         };
@@ -700,12 +790,15 @@ pub fn refit(state: &mut EngineState, batch: &SeriesBatch) -> Result<(), String>
     for (series_index, (prepared, model)) in prepared.into_iter().zip(models).enumerate() {
         let (sales, closing_stock, inflow) = batch.series_days(series_index, days);
         let series_factors = factors.for_series(&prepared.key);
+        let silent = prepared.silent;
         let mut series = SeriesState {
             key: prepared.key,
             stock_tracked: prepared.stock_tracked,
             last_stock: closing_stock[fit_days - 1],
-            // The empty-shelf run the fit days end on; the replayed days continue it.
+            // The empty-shelf (or silent) run the fit days end on; the replayed days continue it.
             empty_shelf_days: prepared.censoring.iter().rev().take_while(|&&censoring| censoring == DayCensoring::Full).count() as u32,
+            zero_run_days: prepared.zero_run_days,
+            zero_run_was_regular: prepared.zero_run_was_regular,
             first_active_day: prepared.first_active_day,
             fitted_scenario: prepared.scenario,
             stats: prepared.stats,
@@ -722,7 +815,7 @@ pub fn refit(state: &mut EngineState, batch: &SeriesBatch) -> Result<(), String>
             refit_reason: None,
         };
         for day_index in fit_days..days {
-            series.advance(batch.start_day + day_index as i32, sales[day_index], closing_stock[day_index], inflow[day_index], &config, &series_factors, &calendar);
+            series.advance(batch.start_day + day_index as i32, sales[day_index], closing_stock[day_index], inflow[day_index], &config, &series_factors, &calendar, Some(silent[day_index]));
         }
         // A new series keeps the replayed days' scores as its first record. A refitted one keeps its
         // live record instead: it already scored those days, and its accuracy reads continuously
@@ -789,6 +882,7 @@ pub fn update(state: &mut EngineState, batch: &DayBatch) -> Result<(), String> {
                 &state.config,
                 &factors_by_series[series_index],
                 &state.calendar,
+                None,
             );
         }
         state.last_day += 1;
@@ -800,6 +894,18 @@ pub fn update(state: &mut EngineState, batch: &DayBatch) -> Result<(), String> {
 /// caller spreads them over days if they are many and refits them with `refit`.
 pub fn pending_refits(state: &EngineState) -> Vec<(u32, RefitReason)> {
     state.series.iter().enumerate().filter_map(|(position, series)| series.refit_reason.map(|reason| (position as u32, reason))).collect()
+}
+
+/// Series silent on the state's last day (a run of days without sales read as missing records), by
+/// position, with the run's length: the caller warns that their forecast assumes the records resume.
+pub fn silences(state: &EngineState) -> Vec<(u32, u32)> {
+    state
+        .series
+        .iter()
+        .enumerate()
+        .filter(|(_, series)| is_silent_run(series.stock_tracked, series.zero_run_days, series.zero_run_was_regular, &state.config))
+        .map(|(position, series)| (position as u32, series.zero_run_days))
+        .collect()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -968,6 +1074,66 @@ mod tests {
         assert_eq!(state.series[0].stats.observed.observed_days(), DAYS as u32);
         let output = forecast(&state, 7).unwrap();
         assert!(output.values.iter().all(|&value| (value - 4.0).abs() < 0.5), "{:?}", output.values);
+    }
+
+    fn untracked(key: SeriesKey, sales: Vec<f64>) -> SeriesData {
+        let days = sales.len();
+        SeriesData { key, initial_stock: 0.0, sales, closing_stock: vec![0.0; days], inflow: vec![0.0; days] }
+    }
+
+    #[test]
+    fn a_silence_is_censored_alike_by_a_fit_and_by_updates() {
+        const SILENT_DAYS: usize = 11;
+        let config = EngineConfig { silence_days: 7, ..quiet_triggers() };
+        let mut sales = weekend_heavy(DAYS + SILENT_DAYS);
+        sales[DAYS..].fill(0.0);
+        let whole = untracked(key(1, 0, 1), sales);
+
+        // A fit over the whole history: the run reached 7 days, so all of it is censored.
+        let fitted = fit_with(std::slice::from_ref(&whole), config.clone());
+        assert_eq!(fitted.series[0].empty_shelf_days, SILENT_DAYS as u32);
+        assert_eq!(fitted.series[0].zero_run_days, SILENT_DAYS as u32);
+        let fitted_forecast = forecast(&fitted, 14).unwrap().values;
+        // The level holds (the fade starts after 28 censored days): 10 on weekdays, 20 on weekends.
+        assert!(fitted_forecast.iter().all(|&value| (9.0..=21.0).contains(&value)), "{fitted_forecast:?}");
+
+        // Fitted before the run, then the days one at a time: the seventh asks for a refit, which
+        // censors the whole run and lands on the state the fit built.
+        let mut updated = fit_with(&[whole.days(0..DAYS)], config.clone());
+        for day_index in DAYS..DAYS + SILENT_DAYS {
+            update_with(&mut updated, &[whole.days(day_index..day_index + 1)]).unwrap();
+            let expects_refit = day_index >= DAYS + 6;
+            assert_eq!(pending_refits(&updated).first().map(|pending| pending.1), expects_refit.then_some(RefitReason::Silence), "day {day_index}");
+        }
+        refit_with(&mut updated, START_DAY, std::slice::from_ref(&whole)).unwrap();
+        assert!(pending_refits(&updated).is_empty());
+        assert_eq!(silences(&updated), vec![(0, SILENT_DAYS as u32)]);
+        assert_eq!(forecast(&updated, 14).unwrap().values, fitted_forecast);
+        assert_eq!(updated.series[0].empty_shelf_days, SILENT_DAYS as u32);
+
+        // Off by default: the same history is learned as zero demand.
+        let unsilenced = fit_with(&[whole], quiet_triggers());
+        assert_eq!(unsilenced.series[0].empty_shelf_days, 0);
+        assert!(silences(&unsilenced).is_empty());
+        assert!(forecast(&unsilenced, 1).unwrap().values[0] < fitted_forecast[0]);
+    }
+
+    #[test]
+    fn a_silence_needs_regular_demand_and_untracked_stock() {
+        let config = EngineConfig { silence_days: 3, ..quiet_triggers() };
+        // Runs of 4 days without sales are the pattern of an intermittent series, not a silence.
+        let intermittent: Vec<f64> = (0..DAYS).map(|day_index| if day_index % 5 == 0 { 5.0 } else { 0.0 }).collect();
+        let silence_on = fit_with(&[untracked(key(1, 11, 3), intermittent.clone())], config.clone());
+        let silence_off = fit_with(&[untracked(key(1, 11, 3), intermittent)], quiet_triggers());
+        assert_eq!(silence_on.series[0].empty_shelf_days, 0);
+        assert_eq!(forecast(&silence_on, 14).unwrap().values, forecast(&silence_off, 14).unwrap().values);
+
+        // With stock on the shelf, days without sales are zero demand.
+        let mut regular = weekend_heavy(DAYS);
+        regular[DAYS - 10..].fill(0.0);
+        let state = fit_with(&[well_stocked(key(1, 12, 3), regular)], config);
+        assert!(state.series[0].stock_tracked);
+        assert_eq!(state.series[0].empty_shelf_days, 0);
     }
 
     #[test]
