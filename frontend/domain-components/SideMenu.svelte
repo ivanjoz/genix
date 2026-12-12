@@ -3,11 +3,13 @@
   import { page } from '$app/state';
   import { canOpenRoute, getSessionMenuModule } from '#core/modules.svelte.ts';
   import { Core, tr } from '#core/store.svelte.ts';
-  import ButtonLayer from '#components/buttons/ButtonLayer.svelte';
-  import HeaderConfig from '#domain/HeaderConfig.svelte';
+  import MobileLayerVertical from '#components/layers/MobileLayerVertical.svelte';
+  import OptionsStrip from '#components/navigation/OptionsStrip.svelte';
+  import HeaderConfig, { headerConfigTab, headerConfigTabOptions, selectHeaderConfigTab } from '#domain/HeaderConfig.svelte';
   import ModuleSelector from '#domain/ModuleSelector.svelte';
   import ReloadPageButton from '#domain/ReloadPageButton.svelte';
   import { SideMenu, useUI, type MenuGroup } from '@genix/ui';
+  import { untrack } from 'svelte';
 
   const ui = useUI();
 
@@ -26,6 +28,13 @@
       })),
     })),
   );
+
+  // HeaderConfig fetches credit usage on mount, so it mounts on the first open and then stays
+  // mounted, which keeps the sheet's height stable while it slides closed.
+  let settingsSheetOpen = $state(false);
+  let settingsSheetMounted = $state(false);
+  // Closing the menu closes the sheet too, or its backdrop would keep blocking taps on the page.
+  $effect(() => { if (!ui.state.mobileMenuOpen) { untrack(() => { settingsSheetOpen = false; }); } });
 </script>
 
 <!-- Genix owns menu declaration, access policy, routing, branding, and agent visibility. -->
@@ -49,19 +58,27 @@
       </div>
     {/snippet}
     <!-- Mobile only: the header keeps just the info button there, so settings and reload live here.
-         The layer keeps its own open state: binding ui.state.headerSettingsOpen like the header's gear
-         would let the hidden instance's click-outside close the visible one. -->
+         Settings open as a bottom sheet with its own open state: binding ui.state.headerSettingsOpen
+         like the header's gear would let the hidden header instance's click-outside close it. -->
     {#snippet footer()}
       <div class="flex items-center justify-between gap-10">
         <img src="/images/genix_logo3.svg" alt="Genix" class="size-36" />
         <div class="flex items-center gap-10">
-          <ButtonLayer layerClass="px-8 py-6"
-            buttonClass="w-40 h-40 rounded-full bg-surface-muted hover:bg-surface-strong flex items-center justify-center transition-colors shadow-sm"
-            contentCss="px-4 pb-8"
-            label="Opens application settings and configuration panel.">
-            {#snippet button()}<i class="text-fg-soft text-lg icon-[fa--cog]"></i>{/snippet}
-            <HeaderConfig />
-          </ButtonLayer>
+          <button class="w-40 h-40 rounded-full bg-surface-muted hover:bg-surface-strong flex items-center justify-center transition-colors shadow-sm"
+            aria-label="Opens application settings and configuration panel."
+            onclick={() => { settingsSheetOpen = true; settingsSheetMounted = true; }}>
+            <i class="text-fg-soft text-lg icon-[fa--cog]"></i>
+          </button>
+          <MobileLayerVertical title="Settings|Configuración" closedHeightPx={0} fitContent
+            show={settingsSheetOpen}
+            onToggle={(nextState) => { settingsSheetOpen = nextState; }}>
+            <!-- The tabs replace the sheet's title, spread over the full width (useMobileGrid). -->
+            {#snippet header()}
+              <OptionsStrip options={headerConfigTabOptions} keyId="id" keyName="name" useMobileGrid
+                selected={headerConfigTab.selected} onSelect={(tab) => selectHeaderConfigTab(tab.id)} />
+            {/snippet}
+            {#if settingsSheetMounted}<div class="px-8 pt-8 pb-12"><HeaderConfig hideTabs /></div>{/if}
+          </MobileLayerVertical>
           <ReloadPageButton css="flex bg-surface-muted hover:bg-surface-strong" iconCss="text-fg-soft" />
         </div>
       </div>

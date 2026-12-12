@@ -8,6 +8,7 @@
   import { monthCodeOfDay, shiftWeekCode, weekCodeOfDay } from '#components/calendar/calendar.ts'
   import FilterInput from '#components/form/FilterInput.svelte'
   import SearchSelect from '#components/form/SearchSelect.svelte'
+  import SelectBox from '#components/form/SelectBox.svelte'
   import Layer from '#components/layers/Layer.svelte'
   import SegmentedSwitch from '#components/navigation/SegmentedSwitch.svelte'
   import { tr } from '#core/store.svelte.ts'
@@ -34,6 +35,9 @@
   const TAB_REPORT = 2
   const CALENDAR_MONTH = 1
   const CALENDAR_WEEKS = 2
+  const CALENDAR_MODE_OPTIONS = [
+    { id: CALENDAR_MONTH, name: 'Month|Mes' }, { id: CALENDAR_WEEKS, name: `${WEEKS_SHOWN} weeks|${WEEKS_SHOWN} semanas` },
+  ]
   const DOCUMENTS_LAYER_ID = 1
   const receivablesPayables = new ReceivablesPayablesState()
   const today = receivablesPayables.today
@@ -44,6 +48,8 @@
   let documentsLayer = $state(null as { title: string, lines: IOpenLine[] } | null)
 
   const isReportTab = $derived(ui.state.pageOptionSelected === TAB_REPORT)
+  // On a phone the calendar toolbar stacks: mode and site side by side in the first row, the period below.
+  const isMobileCalendar = $derived(ui.state.deviceType === 3 && !isReportTab)
   const mode = $derived(viewOptions.calendarMode === CALENDAR_WEEKS ? 'week' : 'month')
   const range = $derived(visibleDayRange(mode, viewOptions.monthCode, viewOptions.weekStartCode))
   const lanes = $derived(cashFlowLanes(receivablesPayables.sitesService.Sedes, false))
@@ -84,6 +90,11 @@
   const openCard = (card: IDayCard) => openDocuments(`${tr(card.title)} · ${formatTime(card.date, 'd-m-Y')}`, card.lines)
 </script>
 
+{#snippet siteSelector(css: string)}
+  <SearchSelect bind:saveOn={viewOptions} save="lane" options={lanes.map((lane) => ({ ...lane, name: tr(lane.name) }))}
+    keyId="id" keyName="name" {css} notEmpty={true} label="" placeholder="Site|Sede" />
+{/snippet}
+
 <!-- The page is fixed to the viewport height: the toolbar stays, the calendar scrolls under it. -->
 <Page title="Receivables & Payables|Por Pagar y Cobrar" fixedFullHeight={true} containerCss="flex flex-col" options={[
   { id: TAB_CALENDAR, name: 'Calendar|Calendario' }, { id: TAB_REPORT, name: 'Report|Reporte' },
@@ -91,9 +102,16 @@
   <div class="shrink-0 flex flex-wrap items-center gap-10 mb-10">
     {#if isReportTab}
       <ReceivablesPayablesReportFilter bind:filters={reportFilters} {counterpartyOptions} />
+    {:else if isMobileCalendar}
+      <div class="w-full grid grid-cols-2 gap-8">
+        <SelectBox options={CALENDAR_MODE_OPTIONS} keyId="id" keyName="name" css="min-w-0"
+          selected={viewOptions.calendarMode} onChange={(option) => { if (option) viewOptions.calendarMode = option.id }} />
+        {@render siteSelector('min-w-0')}
+      </div>
+      <CalendarPeriodSelector {mode} bind:month={viewOptions.monthCode} bind:weekStart={viewOptions.weekStartCode} weeksShown={WEEKS_SHOWN} />
     {:else}
-      <SegmentedSwitch isLight={true} selected={viewOptions.calendarMode} onSelect={(option) => { viewOptions.calendarMode = option[0] as number }}
-        options={[[CALENDAR_MONTH, 'Month|Mes'], [CALENDAR_WEEKS, `${WEEKS_SHOWN} weeks|${WEEKS_SHOWN} semanas`]]} />
+      <SegmentedSwitch isLight={true} selected={viewOptions.calendarMode} onSelect={(option) => { viewOptions.calendarMode = option.id }}
+        options={CALENDAR_MODE_OPTIONS} keyId="id" keyName="name" />
       <CalendarPeriodSelector {mode} bind:month={viewOptions.monthCode} bind:weekStart={viewOptions.weekStartCode} weeksShown={WEEKS_SHOWN} />
     {/if}
     {#if receivablesPayables.isLoading}
@@ -102,19 +120,21 @@
     {#if receivablesPayables.loadError}
       <span class="text-red-fg">{receivablesPayables.loadError}</span>
     {/if}
-    <!-- The right end of the toolbar: the report's text search, and the site selector shared by both tabs. -->
-    <div class="ml-auto flex items-center gap-10">
-      {#if isReportTab}
-        <FilterInput bind:value={reportFilters.searchText} placeholder={tr('Search|Buscar')} css="w-200" />
-      {/if}
-      <SearchSelect bind:saveOn={viewOptions} save="lane" options={lanes.map((lane) => ({ ...lane, name: tr(lane.name) }))}
-        keyId="id" keyName="name" css="w-260" notEmpty={true} label="" placeholder="Site|Sede" />
-      {#if isReportTab}
-        <Button color="purple" icon="icon-[fa--download]" css="w-40"
-          label="Downloads the report's rows, as filtered, as an Excel file.|Descargar las filas del reporte, tal como están filtradas, en Excel."
-          onClick={downloadReport} />
-      {/if}
-    </div>
+    <!-- The right end of the toolbar: the report's text search, and the site selector shared by both tabs
+         (on a phone's calendar it already sits in the first row). -->
+    {#if !isMobileCalendar}
+      <div class="ml-auto flex items-center gap-10">
+        {#if isReportTab}
+          <FilterInput bind:value={reportFilters.searchText} placeholder={tr('Search|Buscar')} css="w-200" />
+        {/if}
+        {@render siteSelector('w-260')}
+        {#if isReportTab}
+          <Button color="purple" icon="icon-[fa--download]" css="w-40"
+            label="Downloads the report's rows, as filtered, as an Excel file.|Descargar las filas del reporte, tal como están filtradas, en Excel."
+            onClick={downloadReport} />
+        {/if}
+      </div>
+    {/if}
   </div>
 
   {#if isReportTab}

@@ -1,6 +1,23 @@
+<script lang="ts" module>
+import { browser } from '$app/env';
+
+export const headerConfigTabOptions = [
+  { id: 2, name: "Config." }, { id: 1, name: "Usuario" }, { id: 3, name: "Data" }
+]
+// The panel remounts every time the header gear opens it, so the last tab lives in localStorage.
+const selectedTabStorageKey = 'header-config-selected-tab'
+// Module-level so the mobile settings sheet can render the tabs in its own header (hideTabs).
+export const headerConfigTab = $state({
+  selected: Number(browser && localStorage.getItem(selectedTabStorageKey)) || 2,
+})
+export const selectHeaderConfigTab = (tabId: number) => {
+  headerConfigTab.selected = tabId
+  localStorage.setItem(selectedTabStorageKey, String(tabId))
+}
+</script>
+
 <script lang="ts">
 import { hideLoading, notifyFailure, notifySuccess, showLoading } from '@genix/ui/notify';
-import { browser } from '$app/env';
 import { onMount, untrack } from 'svelte';
 import Input from '#components/form/Input.svelte';
 import SearchSelect from '#components/form/SearchSelect.svelte';
@@ -39,11 +56,8 @@ import { useUI } from '@genix/ui';
 import { isColbinDisabled, setColbinDisabled } from '@genix/ui/http';
 import Checkbox from '#components/form/Checkbox.svelte';
 
-  const options = [
-    { id: 2, name: "Config." }, { id: 1, name: "Usuario" }, { id: 3, name: "Data" }
-  ]
-  // The panel remounts every time the header gear opens it, so the last tab lives in localStorage.
-  const selectedTabStorageKey = 'header-config-selected-tab'
+  // hideTabs: the caller renders the tabs itself (headerConfigTabOptions / selectHeaderConfigTab).
+  let { hideTabs = false }: { hideTabs?: boolean } = $props()
   // 1 = Spanish, 2 = English (see Core.languaje)
   const languajeOptions = [
     { id: 1, name: "Español" }, { id: 2, name: "English" }
@@ -52,7 +66,7 @@ import Checkbox from '#components/form/Checkbox.svelte';
   const themeOptions = $derived([
     { id: 1, name: tr('Light|Claro') }, { id: 2, name: tr('Dark|Oscuro') },
   ])
-  let selected = $state(Number(browser && localStorage.getItem(selectedTabStorageKey)) || 2)
+  const selected = $derived(headerConfigTab.selected)
   // Veto over colbin responses: when set, requests stop announcing it and the backend answers plain JSON.
   let serializationDisabled = $state(isColbinDisabled())
   const ui = useUI()
@@ -352,14 +366,13 @@ import Checkbox from '#components/form/Checkbox.svelte';
 
 </script>
 
-<div class="flex items-center mb-10">
-  <OptionsStrip options={options} keyId="id" keyName="name"
-    selected={selected} onSelect={e => {
-      selected = e.id
-      localStorage.setItem(selectedTabStorageKey, String(e.id))
-    }}
-  />
-</div>
+{#if !hideTabs}
+  <div class="flex items-center mb-10">
+    <OptionsStrip options={headerConfigTabOptions} keyId="id" keyName="name"
+      selected={selected} onSelect={e => selectHeaderConfigTab(e.id)}
+    />
+  </div>
+{/if}
 {#if selected === 1}
   <div class="w-full flex mb-12 mt-[-2px]">
     <div class="mr-auto"></div>

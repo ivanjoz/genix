@@ -78,7 +78,7 @@ import { useUI } from '@genix/ui';
 
 	<!-- Title — reserve a stable slot so the agent pill's position doesn't
 	     jump as tabs come and go. On a phone there is no pill: the slot takes the free width. -->
-	<div class="flex items-center min-w-0 md:min-w-[200px] md:shrink-0"
+	<div class="flex-1 md:flex-none flex items-center min-w-0 md:min-w-[200px] md:shrink-0"
 		data-id={!pageHeader.current.content && ui.state.pageOptions?.length > 0 ? `PageViews:${pageViewsID}` : undefined}
 	>
 		<!-- Page's header props (domain-components/page-header.svelte.ts): its own content, or its
@@ -127,11 +127,11 @@ import { useUI } from '@genix/ui';
 	     info layer's Agent tab). Only rendered while the user is logged in; mount triggers nothing
 	     (the stream opens lazily on first user interaction inside the widget). -->
 	{#if security.isLogged()}
-		<div class="flex-1 flex justify-center px-16 min-w-0">
+		<div class="md:flex-1 flex justify-center md:px-16 min-w-0">
 			<AgentChat />
 		</div>
 	{:else}
-		<div class="flex-1"></div>
+		<div class="md:flex-1"></div>
 	{/if}
 
 	<!-- Right Actions -->
@@ -261,12 +261,15 @@ import { useUI } from '@genix/ui';
     font-family: semibold;
     opacity: 1;
 	}
-	/* On a phone the 150px tabs would overflow under the info button: they shrink evenly instead. */
+	/* On a phone the tabs split the free width evenly (2 tabs → 50% each), whatever their text length. */
 	@media (max-width: 750px) {
 		._2 {
+			flex: 1 1 0;
 			min-width: 0;
-			flex-shrink: 1;
-			padding-inline: 8px;
+			max-width: none;
+			/* Tight insets so three tabs still fit a word like "Calendario" on a 412px phone. */
+			padding-inline: 4px;
+			margin-right: 6px;
 		}
 	}
 	/* The dark translucent underline disappears against the dark page below the header. */

@@ -472,6 +472,20 @@ import {
 
 <svelte:window onkeydown={handleKeydown} />
 
+<!-- Cart / History tabs: inside the sale layer on desktop, in the bottom sheet's header on mobile. -->
+{#snippet saleLayerTabs()}
+  <OptionsStrip
+    selected={saleLayerView}
+    options={[
+      [SALE_LAYER_CART, "New Sale|Venta"],
+      [SALE_LAYER_HISTORY, "History|Historial"],
+    ]}
+    buttonCss="ff-bold"
+    useMobileGrid
+    onSelect={(option) => { saleLayerView = option[0] as number; }}
+  />
+{/snippet}
+
 {#snippet cartRowRemoveButton(item: VentaProducto)}
   {#if item.isFree || ventasState.canGiveAway(item)}
     <Button icon="icon-[fa--gift]"
@@ -575,20 +589,12 @@ import {
       <LayerStatic
         css="w-[40%] min-w-350 bg-surface border-l border-line flex flex-col h-[calc(100vh-var(--header-height))] shadow-lg md:-m-10"
         mobileLayerTitle="Venta"
-        useMobileLayerVertical={124}
+        useMobileLayerVertical={128}
+        mobileLayerHeader={saleLayerTabs}
       >
-        <div class="px-10 pt-8">
-          <OptionsStrip
-            selected={saleLayerView}
-            options={[
-              [SALE_LAYER_CART, "New Sale|Venta"],
-              [SALE_LAYER_HISTORY, "History|Historial"],
-            ]}
-            buttonCss="ff-bold"
-            useMobileGrid
-            onSelect={(option) => { saleLayerView = option[0] as number; }}
-          />
-        </div>
+        {#if ui.state.deviceType !== 3}
+          <div class="px-10 pt-8">{@render saleLayerTabs()}</div>
+        {/if}
 
       {#if saleLayerView === SALE_LAYER_CART}
         <!-- Error Message -->
@@ -602,14 +608,14 @@ import {
         <div class="px-10 py-8 border-b border-line-soft flex items-center justify-between bg-surface-soft/50"
           aria-label="Sale order totals and save action bar"
         >
-       	<div class="mr-16">
+       	<div class="flex-1 min-w-0 mr-16">
           <div class="flex items-center gap-6">
             <div class="bg-surface-muted flex flex-1 p-6 rounded-md items-center gap-6 min-h-36 md:min-w-170">
                 <div class="text-[10px] leading-[1] text-fg-muted font-bold tracking-wider uppercase mr-8">
                   <div>Sub</div>
                   <div>Total</div>
                 </div>
-                <div class="leading-[1] text-fg text-[16px] ml-auto">
+                <div class="leading-[1] text-fg text-[16px] ml-auto whitespace-nowrap">
                     <span class="text-[14px] text-fg-muted mr-2">{currencySymbol(ventasState.form.CurrencyType)}</span>
                     {formatMo(ventasState.form.TotalAmount - ventasState.form.TaxAmount)}
                 </div>
@@ -617,7 +623,7 @@ import {
 
             <div class="bg-blue-bg items-center flex flex-1 p-6 rounded-md gap-6 min-h-36 md:min-w-170">
                 <div class="text-[10px] text-blue-fg uppercase font-bold tracking-wider mr-8">Total</div>
-                <div class="leading-[1] text-blue-fg font-bold text-[22px] ml-auto">
+                <div class="leading-[1] text-blue-fg font-bold text-[22px] ml-auto whitespace-nowrap">
                     <span class="text-[14px] text-blue-fg mr-2">{currencySymbol(ventasState.form.CurrencyType)}</span>
                     {formatMo(ventasState.form.TotalAmount)}
                 </div>
